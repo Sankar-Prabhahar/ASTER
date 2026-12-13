@@ -79,6 +79,36 @@ Live demos this run:
 - ASTER@llama showed no grammar-500 degradation in the first 30 calls on a fresh server
   (compact prompt + fallback chain); sustained-load degradation remains a backend property.
 
+## Zero-bias comparison (2026-12-13, `scripts/compare_fair.py`, n=150/all arms)
+
+Protocol: single fresh llama-server for every arm; **byte-identical system/user prompts**
+(ASTER's exact generated prompt sent verbatim to raw HTTP); same temp/max_tokens/
+repeat_penalty; arm order rotated per example to cancel server drift; identical strict
+scoring function; errors counted on all arms.
+
+| Arm | Valid | Correct | Avg ms | Median ms | Model calls |
+|---|---|---|---|---|---|
+| RAW + grammar (identical prompt) | 150/150 | 82 (54.7%) | 1049 | 916 | 150 |
+| RAW plain (identical prompt, no grammar) | 137/150 (91.3%) | 76 (50.7%) | 972 | 893 | 150 |
+| ASTER CLI (subprocess) | 150/150 | 82 (54.7%) | 1064 | 983 | 150 |
+| ASTER daemon (persistent) | 150/150 | 82 (54.7%) | 1005 | 934 | 150 |
+
+**Zero-bias conclusions:**
+1. With identical prompts, ASTER accuracy **equals** raw+grammar exactly (82/150).
+   The earlier 62%-vs-31% gap was prompting (schema-in-prompt), now controlled away —
+   confirmed independently by the ablation (grammar-only = plain; +schema-in-prompt = jump).
+2. ASTER's runtime (validation/repair/verify) adds **zero** accuracy on top of identical
+   prompt+grammar here; repair fired 0 times (grammar outputs were already valid).
+3. Grammar's isolated contribution under identical prompt: validity 91.3% → 100%,
+   correct 76 → 82. ASTER obtains grammar-level validity by construction; a raw caller
+   must know to ask for it (and on plain mode loses 13/150 to format drift).
+4. ASTER latency tax on the same backend: CLI +15 ms avg (spawn partially offset by
+   rotation noise), daemon ≈ parity (−44 ms avg vs raw-grammar, within noise).
+   ASTER overhead is 0–6% — not the differentiator; features are.
+5. Cross-backend note: identical-prompt accuracy here (54.7% on llama.cpp) vs 62.7%
+   on Ollama in the ablation — backend grammar/slot behavior shifts outputs even at
+   temp 0. Report backends with every number.
+
 ## What ASTER adds beyond llama.cpp
 
 Typed language/checker (unknown fields, undefined vars rejected pre-flight),

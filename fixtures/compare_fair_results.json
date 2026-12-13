@@ -1,0 +1,57 @@
+{
+  "protocol": "identical prompts/backend/dataset/scoring; arm order rotated per example; single fresh llama-server",
+  "arms": {
+    "RAW_GRAMMAR": {
+      "n": 150,
+      "valid": 150,
+      "correct": 82,
+      "valid_pct": 100.0,
+      "correct_pct": 54.7,
+      "errors": 0,
+      "model_calls_total": 150,
+      "avg_ms": 1049,
+      "median_ms": 916,
+      "p95_ms": 1276,
+      "total_s": 157.3
+    },
+    "RAW_PLAIN": {
+      "n": 150,
+      "valid": 137,
+      "correct": 76,
+      "valid_pct": 91.3,
+      "correct_pct": 50.7,
+      "errors": 0,
+      "model_calls_total": 150,
+      "avg_ms": 972,
+      "median_ms": 893,
+      "p95_ms": 1225,
+      "total_s": 145.8
+    },
+    "ASTER_CLI": {
+      "n": 150,
+      "valid": 150,
+      "correct": 82,
+      "valid_pct": 100.0,
+      "correct_pct": 54.7,
+      "errors": 0,
+      "model_calls_total": 150,
+      "avg_ms": 1064,
+      "median_ms": 983,
+      "p95_ms": 1377,
+      "total_s": 159.5
+    },
+    "ASTER_DAEMON": {
+      "n": 150,
+      "valid": 150,
+      "correct": 82,
+      "valid_pct": 100.0,
+      "correct_pct": 54.7,
+      "errors": 0,
+      "model_calls_total": 150,
+      "avg_ms": 1005,
+      "median_ms": 934,
+      "p95_ms": 1280,
+      "total_s": 150.8
+    }
+  }
+}
