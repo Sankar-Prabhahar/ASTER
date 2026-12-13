@@ -162,6 +162,8 @@ pub enum StmtKind {
         output: String,
         temperature: f64,
         max_output_tokens: Option<i64>,
+        fallback_provider: Option<String>,
+        min_confidence: Option<f64>,
     },
     DecideLet {
         var: String,
@@ -309,6 +311,8 @@ fn fmt_stmts(stmts: &[Stmt], d: usize) -> String {
                 output,
                 temperature,
                 max_output_tokens,
+                fallback_provider,
+                min_confidence,
             } => {
                 s.push_str(&format!("{}let {} = infer {} {{\n", ind, var, provider));
                 s.push_str(&format!("{}    input: {}\n", ind, input.render()));
@@ -325,6 +329,16 @@ fn fmt_stmts(stmts: &[Stmt], d: usize) -> String {
                 ));
                 if let Some(m) = max_output_tokens {
                     s.push_str(&format!("{}    max_output_tokens: {}\n", ind, m));
+                }
+                if let Some(f) = fallback_provider {
+                    s.push_str(&format!("{}    fallback: {}\n", ind, f));
+                }
+                if let Some(mc) = min_confidence {
+                    s.push_str(&format!(
+                        "{}    min_confidence: {}\n",
+                        ind,
+                        Expr::Float(*mc).render()
+                    ));
                 }
                 s.push_str(&format!("{}}}\n\n", ind));
             }

@@ -65,6 +65,40 @@ Full effect set reserved: `StateMutation`, `Random`.
 `trim lower upper length concat abs min max contains parse_int parse_float
 to_text clamp_int count_words`. Unknown builtins are compile errors.
 
+## Routing and caching (v0.3.0)
+
+`infer` accepts two optional fields:
+
+```
+let result = infer small {
+    input: input
+    instruction: "Analyze."
+    output: Analysis
+    temperature: 0.0
+    fallback: large
+    min_confidence: 0.9
+}
+```
+
+The primary provider runs first (with bounded repair). If validation still fails
+or the result's numeric `confidence` field is below `min_confidence`, execution
+escalates to the declared fallback provider. Escalations are recorded per node
+in traces. Routing is explicit in the program — the runtime never silently
+switches models.
+
+Exact-match inference caching is opt-in (`ASTER_INFERENCE_CACHE=1`): validated
+results are cached process-wide keyed by provider/model + instruction + input +
+schema + sampling config. Deterministic pure computations are always cached
+(content-addressed, effect-safe). Semantic similarity caching is not shipped.
+
+## Durable execution (v0.3.0)
+
+`aster run --checkpoint-dir .aster/checkpoints` writes per-level checkpoints;
+`--resume-from <file>` restores completed nodes (marked `checkpoint` in traces)
+without re-executing side effects. Checkpoints are bound to the input hash;
+mismatched resumes are rejected. Delivery semantics remain at-least-once for
+in-flight steps — completion is what checkpointing guarantees.
+
 ## Budgets
 
 `max_input_tokens max_output_tokens max_model_calls timeout: Ns max_concurrency`.

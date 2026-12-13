@@ -1,0 +1,49 @@
+{
+  "train": {
+    "V0_short": {
+      "n": 120,
+      "correct": 59,
+      "pct": 49.2,
+      "avg_ms": 828
+    },
+    "V1_enriched": {
+      "n": 120,
+      "correct": 74,
+      "pct": 61.7,
+      "avg_ms": 786
+    },
+    "V2_fewshot": {
+      "n": 120,
+      "correct": 63,
+      "pct": 52.5,
+      "avg_ms": 801
+    },
+    "V3_hints": {
+      "n": 120,
+      "correct": 65,
+      "pct": 54.2,
+      "avg_ms": 879
+    },
+    "V4_revorder": {
+      "n": 120,
+      "correct": 82,
+      "pct": 68.3,
+      "avg_ms": 893
+    }
+  },
+  "selected": "V4_revorder",
+  "holdout": {
+    "V4_revorder": {
+      "n": 30,
+      "correct": 20,
+      "pct": 66.7,
+      "avg_ms": 882
+    },
+    "V1_enriched": {
+      "n": 30,
+      "correct": 20,
+      "pct": 66.7,
+      "avg_ms": 818
+    }
+  }
+}

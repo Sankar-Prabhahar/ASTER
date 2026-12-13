@@ -1,35 +1,19 @@
 use crate::ast::*;
 use crate::ir::*;
+use crate::value::{eval_expr, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Static optimizations (Path A). Only pure Compute nodes are folded/eliminated.
-/// Inference / ToolCall nodes are never removed, reordered, or cached by these passes.
-pub fn optimize_static(g: &AirGraph, prog: &Program) -> (AirGraph, Vec<String>) {
+/// Static optimizations (Path A). Effect safety contract:
+/// - Pure nodes may be folded, merged (CSE), or eliminated (DCE).
+/// - Inference/Decide/ToolCall/State nodes are NEVER removed, merged, or reordered,
+///   even if their result is unused (model/tool decisions are observable behavior).
+pub fn optimize_static(g: &AirGraph, _prog: &Program) -> (AirGraph, Vec<String>) {
     let mut notes = Vec::new();
     let mut g = g.clone();
-    // 1. Constant folding: Compute node whose expr is a literal -> mark Constant in label (execution still goes through DAG; value env handles it)
-    let mut folded = 0;
-    for n in g.nodes.iter_mut() {
-        if n.kind == NodeKind::Compute {
-            if let Some(e) = &n.expr {
-                if matches!(
-                    e,
-                    Expr::Text(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_)
-                ) {
-                    n.kind = NodeKind::Constant;
-                    n.label = format!("constant {}", e.render());
-                    folded += 1;
-                }
-            }
-        }
-    }
-    if folded > 0 {
-        notes.push(format!(
-            "constant-folding: folded {} pure literal compute node(s)",
-            folded
-        ));
-    }
-    // 2. CSE: duplicate pure compute exprs (same rendered expr, same deps) -> reroute deps of later to earlier
+    let (g2, fold_notes) = fold_constants(g);
+    g = g2;
+    notes.extend(fold_notes);
+    // CSE: duplicate pure compute exprs (same rendered expr, same deps) -> reroute to first.
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     let mut remap: BTreeMap<usize, usize> = BTreeMap::new();
     for n in &g.nodes {
@@ -50,38 +34,157 @@ pub fn optimize_static(g: &AirGraph, prog: &Program) -> (AirGraph, Vec<String>) 
             remap.len()
         ));
         for n in g.nodes.iter_mut() {
-            n.deps = n.deps.iter().map(|d| *remap.get(d).unwrap_or(d)).collect();
+            n.deps = n
+                .deps
+                .iter()
+                .map(|d| *remap.get(d).unwrap_or(d))
+                .collect::<Vec<_>>();
+            n.deps.dedup();
             if let Some(&prev) = remap.get(&n.id) {
                 n.label = format!("{} (cse->n{})", n.label, prev);
             }
         }
-        // update var_node
         for (_v, nid) in g.var_node.iter_mut() {
             if let Some(&prev) = remap.get(nid) {
                 *nid = prev;
             }
         }
     }
-    // 3. DCE: pure Compute/Constant nodes not reachable from Return (and not Verify targets)
-    let reachable = reachable_from_return(&g);
-    let mut removed = 0;
-    for n in g.nodes.iter_mut() {
-        if (n.kind == NodeKind::Compute || n.kind == NodeKind::Constant)
-            && !reachable.contains(&n.id)
-        {
-            // only remove if it is not the var bound to something used later (reachability already covers)
-            if !n.label.contains("(dce-candidate)") {
-                // keep node (stable ids) but mark; execution will skip unneeded pure nodes cheaply.
-                // To prove removal safety we just annotate; runtime executes DAG so dead pure nodes cost ~0.
-                removed += 1;
+    // DCE: drop pure Compute/Constant nodes not reachable from seeds.
+    let (g3, dce_notes) = eliminate_dead_pure(g);
+    g = g3;
+    notes.extend(dce_notes);
+    (g, notes)
+}
+
+/// Partial evaluation / constant folding to a fixpoint: a pure compute node whose
+/// expression depends only on literals (or already-folded values) becomes a Constant.
+fn fold_constants(mut g: AirGraph) -> (AirGraph, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut folded_total = 0usize;
+    loop {
+        // env of folded var values
+        let mut env: BTreeMap<String, Value> = BTreeMap::new();
+        for n in &g.nodes {
+            if n.kind == NodeKind::Constant {
+                if let (Some(var), Some(e)) = (&n.var, &n.expr) {
+                    if let Ok(v) = eval_expr(e, &BTreeMap::new()) {
+                        env.insert(var.clone(), v);
+                    }
+                }
+            }
+        }
+        let mut folded_this_pass = 0usize;
+        for n in g.nodes.iter_mut() {
+            if n.kind == NodeKind::Compute {
+                if let Some(e) = &n.expr {
+                    // Only fold when every referenced var is a known constant
+                    // (or the expr is closed over literals).
+                    let mut vars = Vec::new();
+                    e.vars(&mut vars);
+                    if vars.iter().all(|v| env.contains_key(v)) {
+                        if let Ok(v) = eval_expr(e, &env) {
+                            let lit = value_to_expr(&v);
+                            n.expr = Some(lit.clone());
+                            n.kind = NodeKind::Constant;
+                            n.label = format!("constant {}", lit.render());
+                            folded_this_pass += 1;
+                        }
+                    }
+                }
+            }
+        }
+        folded_total += folded_this_pass;
+        if folded_this_pass == 0 {
+            break;
+        }
+    }
+    if folded_total > 0 {
+        notes.push(format!(
+            "constant-folding: folded {} pure node(s) to constants (partial evaluation)",
+            folded_total
+        ));
+    }
+    (g, notes)
+}
+
+fn value_to_expr(v: &Value) -> Expr {
+    match v {
+        Value::Text(s) => Expr::Text(s.clone()),
+        Value::Int(i) => Expr::Int(*i),
+        Value::Float(f) => Expr::Float(*f),
+        Value::Bool(b) => Expr::Bool(*b),
+        other => Expr::Text(other.to_json().to_string()),
+    }
+}
+
+/// Dead-code elimination for pure nodes only, with reindexing.
+/// Seeds: Return + every non-pure node (their deps are live). Pure nodes reachable
+/// from seeds via deps survive; others are removed.
+fn eliminate_dead_pure(g: AirGraph) -> (AirGraph, Vec<String>) {
+    let mut reach: BTreeSet<usize> = BTreeSet::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for n in &g.nodes {
+        let is_pure_compute = matches!(n.kind, NodeKind::Compute | NodeKind::Constant);
+        if !is_pure_compute || Some(n.id) == g.return_node {
+            stack.push(n.id);
+        }
+    }
+    while let Some(id) = stack.pop() {
+        if reach.insert(id) {
+            for d in &g.nodes[id].deps {
+                stack.push(*d);
             }
         }
     }
-    if removed > 0 {
-        notes.push(format!("dce-analysis: {} pure node(s) not reachable from return (safe to skip; kept for stable ids)", removed));
+    let removed: Vec<usize> = g
+        .nodes
+        .iter()
+        .filter(|n| !reach.contains(&n.id))
+        .map(|n| n.id)
+        .collect();
+    if removed.is_empty() {
+        return (g, vec![]);
     }
-    let _ = prog;
-    (g, notes)
+    let mut reindex: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut nodes: Vec<Node> = Vec::new();
+    for n in &g.nodes {
+        if reach.contains(&n.id) {
+            reindex.insert(n.id, nodes.len());
+            let mut nn = n.clone();
+            nn.id = nodes.len();
+            nodes.push(nn);
+        }
+    }
+    for nn in nodes.iter_mut() {
+        nn.deps = nn
+            .deps
+            .iter()
+            .filter_map(|d| reindex.get(d).copied())
+            .collect();
+    }
+    let var_node = g
+        .var_node
+        .iter()
+        .filter_map(|(k, v)| reindex.get(v).map(|nv| (k.clone(), *nv)))
+        .collect();
+    let return_node = g.return_node.and_then(|r| reindex.get(&r).copied());
+    let out = AirGraph {
+        workflow: g.workflow.clone(),
+        ret_type: g.ret_type.clone(),
+        param: g.param.clone(),
+        budget: g.budget.clone(),
+        nodes,
+        return_node,
+        var_node,
+    };
+    (
+        out,
+        vec![format!(
+            "dce: removed {} dead pure node(s) (effect-safe: no Inference/ToolCall touched)",
+            removed.len()
+        )],
+    )
 }
 
 pub fn reachable_from_return(g: &AirGraph) -> BTreeSet<usize> {

@@ -67,6 +67,8 @@ fn executes_with_mock_offline() {
         force_mock: true,
         record_content: false,
         specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
     };
     let out = execute(
         &p,
@@ -123,6 +125,8 @@ fn jit_requires_two_traces() {
             gen_ms: 0.0,
             validation_ms: 0.0,
             repair_attempts: 0,
+            escalations: 0,
+            cache_hit: false,
         }],
         result_hash: "x".into(),
     };
@@ -150,6 +154,8 @@ workflow classify_ticket(email: Text) -> Ticket {
         force_mock: true,
         record_content: false,
         specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
     };
     let r = execute(
         &p,
@@ -158,6 +164,176 @@ workflow classify_ticket(email: Text) -> Ticket {
         &cfg,
     );
     assert!(r.is_err(), "expected verify failure");
+}
+
+#[test]
+fn checkpoint_resume_skips_completed_nodes() {
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+enum Category { billing technical account general }
+schema Ticket { category: Category priority: Int[1, 5] summary: Text }
+workflow file_ticket(email: Text) -> Json {
+    let ticket = infer local { input: email instruction: "Classify." output: Ticket temperature: 0.0 }
+    verify ticket { assert ticket.priority >= 1 }
+    let created = act support.create_ticket { input: ticket approval: required idempotency_key: email }
+    return created
+}
+"#;
+    std::env::set_var("ASTER_APPROVE_ACT", "1");
+    let dir = std::env::temp_dir().join(format!("aster-ckpt-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let p = parse(src).unwrap();
+    let w = p.workflow(None).unwrap();
+    let g = lower(&p, w);
+    let input = serde_json::json!({"email": "urgent billing invoice"});
+    let cfg1 = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: Some(dir.clone()),
+        resume_from: None,
+    };
+    let out1 = execute(&p, &g, &input, &cfg1).unwrap();
+    let ckpt = out1.checkpoint_path.expect("checkpoint path");
+    assert!(ckpt.exists(), "checkpoint file written");
+    // Resume: every node restored from checkpoint; act node must be marked checkpoint, result identical.
+    let cfg2 = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: Some(ckpt.clone()),
+    };
+    let out2 = execute(&p, &g, &input, &cfg2).unwrap();
+    assert_eq!(out1.value.to_json(), out2.value.to_json());
+    assert!(
+        out2.trace
+            .nodes
+            .iter()
+            .any(|n| n.cache_status == "checkpoint"),
+        "expected checkpoint-restored nodes: {:?}",
+        out2.trace
+            .nodes
+            .iter()
+            .map(|n| n.cache_status.clone())
+            .collect::<Vec<_>>()
+    );
+    // Wrong input must be rejected
+    let cfg3 = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: Some(ckpt),
+    };
+    let bad = execute(
+        &p,
+        &g,
+        &serde_json::json!({"email": "different input"}),
+        &cfg3,
+    );
+    assert!(bad.is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::env::remove_var("ASTER_APPROVE_ACT");
+}
+
+#[test]
+fn routing_escalates_on_low_confidence() {
+    // Mock confidence is 0.9; min_confidence 0.99 forces escalation to the fallback provider.
+    let src = r#"
+provider small = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL_SMALL") }
+provider large = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema Analysis { summary: Text confidence: Float[0.0, 1.0] }
+workflow analyze(input: Text) -> Analysis {
+    let result = infer small {
+        input: input
+        instruction: "Analyze."
+        output: Analysis
+        temperature: 0.0
+        fallback: large
+        min_confidence: 0.99
+    }
+    verify result { assert result.confidence >= 0.0 }
+    return result
+}
+"#;
+    let p = parse(src).unwrap();
+    let diags = check_program(&p);
+    assert!(
+        diags.iter().all(|d| !d.is_error),
+        "{:?}",
+        diags.iter().map(|d| d.render()).collect::<Vec<_>>()
+    );
+    // formatter round-trips routing fields
+    assert!(p.format().contains("fallback: large"));
+    let w = p.workflow(None).unwrap();
+    let g = lower(&p, w);
+    let cfg = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
+    };
+    let out = execute(&p, &g, &serde_json::json!({"input": "hello world"}), &cfg).unwrap();
+    assert!(
+        out.trace.nodes.iter().any(|n| n.escalations >= 1),
+        "expected escalation recorded: {:?}",
+        out.trace.nodes
+    );
+}
+
+#[test]
+fn optimizer_folds_dce_and_preserves_semantics() {
+    use aster_lib::ir::NodeKind;
+    use aster_lib::optimizer::optimize_static;
+    // Dead pure lets (unused, foldable) + a duplicated pure CSE pair + one infer.
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema Ticket { category: Text priority: Int summary: Text }
+workflow classify_ticket(email: Text) -> Ticket {
+    let normalized = compute trim(email)
+    let dead1 = compute upper("unused")
+    let dead2 = compute concat("a", "b")
+    let dup_a = compute trim(email)
+    let ticket = infer local { input: normalized instruction: "Classify." output: Ticket temperature: 0.0 }
+    verify ticket { assert ticket.priority >= 1 }
+    return ticket
+}
+"#;
+    let p = parse(src).unwrap();
+    let w = p.workflow(None).unwrap();
+    let g = lower(&p, w);
+    let (og, notes) = optimize_static(&g, &p);
+    // Dead pure nodes eliminated; folding happened; infer retained.
+    assert!(
+        og.nodes.len() < g.nodes.len(),
+        "expected node reduction: {} -> {} notes={:?}",
+        g.nodes.len(),
+        og.nodes.len(),
+        notes
+    );
+    assert!(
+        og.nodes.iter().any(|n| n.kind == NodeKind::Infer),
+        "infer must never be eliminated"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("dce")),
+        "expected dce note: {:?}",
+        notes
+    );
+    // Semantic equivalence under mock.
+    let cfg = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
+    };
+    let input = serde_json::json!({"email": "  urgent billing invoice  "});
+    let base = execute(&p, &g, &input, &cfg).unwrap();
+    let opt = execute(&p, &og, &input, &cfg).unwrap();
+    assert_eq!(base.value.to_json(), opt.value.to_json());
 }
 
 #[test]
@@ -185,6 +361,8 @@ workflow classify_ticket(email: Text) -> Ticket {
         force_mock: true,
         record_content: false,
         specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
     };
     let out = execute(
         &p,

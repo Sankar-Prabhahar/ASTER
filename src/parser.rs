@@ -356,6 +356,8 @@ impl Parser {
                 let mut output = String::new();
                 let mut temperature = 0.0f64;
                 let mut max_out: Option<i64> = None;
+                let mut fallback_provider: Option<String> = None;
+                let mut min_confidence: Option<f64> = None;
                 while !self.is_sym("}") {
                     let (f, _) = self.expect_ident()?;
                     self.expect_sym(":")?;
@@ -380,6 +382,26 @@ impl Parser {
                             };
                         }
                         "max_output_tokens" => max_out = Some(self.parse_int()?),
+                        "fallback" => {
+                            let (fb, _) = self.expect_ident()?;
+                            fallback_provider = Some(fb);
+                        }
+                        "min_confidence" => {
+                            min_confidence = Some(match self.peek().tok.clone() {
+                                Tok::Float(v) => {
+                                    self.next();
+                                    v
+                                }
+                                Tok::Int(i) => {
+                                    self.next();
+                                    i as f64
+                                }
+                                _ => {
+                                    return self
+                                        .err("PARSE017", "expected number for min_confidence")
+                                }
+                            });
+                        }
                         _ => return self.err("PARSE010", &format!("unknown infer field '{}'", f)),
                     }
                 }
@@ -393,6 +415,8 @@ impl Parser {
                         output,
                         temperature,
                         max_output_tokens: max_out,
+                        fallback_provider,
+                        min_confidence,
                     },
                     span: sp,
                 });

@@ -18,11 +18,17 @@ pub struct RunOutcome {
     /// Summed stage timings across heavy nodes + repair count (profiling).
     pub profile_totals: BTreeMap<String, f64>,
     pub repair_attempts: i64,
+    pub checkpoint_path: Option<std::path::PathBuf>,
 }
 pub struct RuntimeConfig {
     pub force_mock: bool,
     pub record_content: bool,
     pub specialized: Option<crate::jit::SpecializedWorkflow>,
+    /// Durable execution: when set, completed-node values are checkpointed here.
+    pub checkpoint_dir: Option<std::path::PathBuf>,
+    /// Resume from a checkpoint file (completed nodes are not re-executed —
+    /// in particular completed `act` side effects are never repeated).
+    pub resume_from: Option<std::path::PathBuf>,
 }
 
 fn input_value_for_param(
@@ -91,6 +97,49 @@ pub fn execute(
         }
     }
 
+    // Durable execution: load checkpoint (completed nodes are skipped on resume,
+    // so completed side effects such as `act` are never repeated).
+    let checkpoint_path: Option<std::path::PathBuf> = cfg
+        .checkpoint_dir
+        .as_ref()
+        .map(|d| d.join(format!("{}.json", run_id)));
+    let mut resumed: HashMap<usize, Value> = HashMap::new();
+    if let Some(p) = &cfg.resume_from {
+        let txt = std::fs::read_to_string(p)
+            .map_err(|e| format!("cannot read checkpoint {}: {}", p.display(), e))?;
+        let cj: serde_json::Value = serde_json::from_str(&txt)
+            .map_err(|e| format!("checkpoint is not valid JSON: {}", e))?;
+        let want_hash = hash_value(input_json);
+        if cj.get("input_hash").and_then(|v| v.as_str()) != Some(want_hash.as_str()) {
+            return Err(
+                "checkpoint input mismatch: checkpoint was created for different inputs"
+                    .to_string(),
+            );
+        }
+        if let Some(obj) = cj.get("completed").and_then(|v| v.as_object()) {
+            for (k, v) in obj {
+                if let Ok(id) = k.parse::<usize>() {
+                    resumed.insert(id, Value::from_json(v));
+                }
+            }
+        }
+    }
+    let write_checkpoint = |path: &std::path::Path, values: &HashMap<usize, Value>| {
+        let mut completed = serde_json::Map::new();
+        for (id, v) in values {
+            completed.insert(id.to_string(), v.to_json());
+        }
+        let cj = serde_json::json!({
+            "workflow": graph.workflow,
+            "input_hash": hash_value(input_json),
+            "completed": completed,
+        });
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, serde_json::to_string_pretty(&cj).unwrap_or_default());
+    };
+
     let mut env: BTreeMap<String, Value> = BTreeMap::new();
     let mut node_values: HashMap<usize, Value> = HashMap::new();
     let mut model_calls: i64 = 0;
@@ -119,6 +168,18 @@ pub fn execute(
         let mut heavy: Vec<usize> = Vec::new();
         for &nid in level {
             let node = &graph.nodes[nid];
+            // Durable resume: completed nodes (incl. side-effecting `act`) are not re-executed.
+            if let Some(v) = resumed.get(&nid).cloned() {
+                if let Some(var) = &node.var {
+                    env.insert(var.clone(), v.clone());
+                }
+                if node.kind == NodeKind::Return {
+                    result_value = v.clone();
+                }
+                node_values.insert(nid, v.clone());
+                node_traces.push(mk_trace(node, &v, 0.0, None, None, "checkpoint", None, cfg));
+                continue;
+            }
             match node.kind {
                 NodeKind::Input => {
                     let t0 = Instant::now();
@@ -360,6 +421,11 @@ pub fn execute(
                                 t.gen_ms = prof.gen_ms;
                                 t.validation_ms = prof.validation_ms;
                                 t.repair_attempts = prof.repair_attempts;
+                                t.escalations = prof.escalations;
+                                t.cache_hit = prof.cache_hit;
+                                if prof.cache_hit {
+                                    t.cache_status = "hit".to_string();
+                                }
                             }
                         }
                         Err(e) => {
@@ -368,6 +434,11 @@ pub fn execute(
                         }
                     }
                 }
+            }
+        }
+        if failed.is_none() {
+            if let Some(cp) = &checkpoint_path {
+                write_checkpoint(cp, &node_values);
             }
         }
         if start.elapsed().as_millis() as u64 > timeout_ms {
@@ -389,7 +460,7 @@ pub fn execute(
     let trace = RunTrace {
         run_id: run_id.clone(),
         workflow: graph.workflow.clone(),
-        workflow_version: "0.2.0".into(),
+        workflow_version: "0.3.0".into(),
         started_at,
         duration_ms,
         success,
@@ -416,6 +487,7 @@ pub fn execute(
                 fallback_reason,
                 profile_totals,
                 repair_attempts: total_repair_attempts,
+                checkpoint_path: checkpoint_path.clone(),
             })
         }
     }
@@ -458,6 +530,8 @@ fn mk_trace(
         gen_ms: 0.0,
         validation_ms: 0.0,
         repair_attempts: 0,
+        escalations: 0,
+        cache_hit: false,
     }
 }
 
@@ -481,8 +555,13 @@ fn execute_pure(
             cache.insert(format!("hit:{}", node.id), v.clone());
             return Ok(v);
         }
+        if let Some(v) = pure_global_cache().lock().unwrap().get(&key).cloned() {
+            cache.insert(format!("hit:{}", node.id), v.clone());
+            return Ok(v);
+        }
         let v = eval_expr(e, env)?;
-        cache.insert(key, v.clone());
+        cache.insert(key.clone(), v.clone());
+        pure_global_cache().lock().unwrap().insert(key, v.clone());
         Ok(v)
     } else {
         Ok(Value::Null)
@@ -497,8 +576,41 @@ pub struct NodeProfile {
     pub gen_ms: f64,
     pub validation_ms: f64,
     pub repair_attempts: i64,
+    pub escalations: i64,
+    pub cache_hit: bool,
 }
 
+/// Exact inference cache (opt-in via ASTER_INFERENCE_CACHE=1). Process-lifetime,
+/// content-addressed: provider/model + instruction + input + schema + sampling.
+fn inference_cache_enabled() -> bool {
+    std::env::var("ASTER_INFERENCE_CACHE")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+}
+type InferenceCacheValue = (Value, Option<i64>, Option<i64>);
+fn inference_cache() -> &'static std::sync::Mutex<HashMap<String, InferenceCacheValue>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, InferenceCacheValue>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+fn inference_cache_get(key: &str) -> Option<(Value, Option<i64>, Option<i64>)> {
+    inference_cache().lock().unwrap().get(key).cloned()
+}
+fn inference_cache_put(key: &str, v: Value, pt: Option<i64>, ct: Option<i64>) {
+    inference_cache()
+        .lock()
+        .unwrap()
+        .insert(key.to_string(), (v, pt, ct));
+}
+/// Global pure-compute cache (content-addressed by expr + bound values; safe for
+/// deterministic ops, persists across runs in daemon mode).
+fn pure_global_cache() -> &'static std::sync::Mutex<HashMap<String, Value>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Value>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+#[allow(clippy::type_complexity)]
 fn execute_heavy(
     node: &Node,
     env: &BTreeMap<String, Value>,
@@ -508,62 +620,132 @@ fn execute_heavy(
 ) -> Result<(Value, Option<i64>, Option<i64>, NodeProfile), String> {
     match node.kind {
         NodeKind::Infer => {
-            let provider_name = node.provider.clone().unwrap_or_default();
-            let provider = build_provider(prog, &provider_name, force_mock);
+            // Model routing/cascade: primary provider first; on validation failure (after
+            // bounded repair) or confidence below min_confidence, escalate to the declared
+            // fallback provider. Routing is explicit in the program, never silent.
             let input_expr = node.input_expr.clone().ok_or("infer node missing input")?;
             let input_val = eval_expr(&input_expr, env)?;
             let schema_name = node.output_schema.clone().unwrap_or_default();
             let schema = prog.schema(&schema_name);
             let instruction = node.instruction.clone().unwrap_or_default();
             let temp = node.temperature.unwrap_or(0.0);
-            // bounded repair: at most 1 retry on validation failure (ASTER_DISABLE_REPAIR=1
-            // disables it — used by the ablation study to isolate repair's contribution).
             let disable_repair = std::env::var("ASTER_DISABLE_REPAIR")
                 .map(|v| v == "1")
                 .unwrap_or(false);
             let max_attempts: i64 = if disable_repair { 1 } else { 2 };
+            let mut provider_names = vec![node.provider.clone().unwrap_or_default()];
+            if let Some(fb) = &node.fallback_provider {
+                provider_names.push(fb.clone());
+            }
+            let mut escalations: i64 = 0;
             let mut last_err = String::new();
-            let mut cur_instruction = instruction.clone();
-            let mut validation_ms = 0.0f64;
-            for attempt in 0..max_attempts {
-                let c = provider
-                    .complete_structured(&cur_instruction, &input_val, schema, temp, budget_max_out)
-                    .map_err(|e| format!("infer failed (attempt {}): {}", attempt, e))?;
-                let prof = NodeProfile {
-                    prompt_ms: c.prompt_ms,
-                    schema_ms: c.schema_ms,
-                    ttft_ms: c.ttft_ms,
-                    gen_ms: c.gen_ms,
-                    validation_ms,
-                    repair_attempts: attempt,
-                };
-                match schema {
-                    Some(sc) => {
-                        let tv = Instant::now();
-                        let vr = validate_against_schema(&c.value, sc, &prog.enum_map());
-                        validation_ms += tv.elapsed().as_secs_f64() * 1000.0;
-                        match vr {
-                            Ok(()) => {
-                                return Ok((
-                                    c.value,
-                                    c.prompt_tokens,
-                                    c.completion_tokens,
-                                    NodeProfile {
-                                        validation_ms,
-                                        ..prof
-                                    },
-                                ));
-                            }
-                            Err(e) => {
-                                last_err = e;
-                                cur_instruction = format!("{} Previous output was INVALID: {}. Return ONLY a JSON object matching the schema exactly.", instruction, last_err);
-                                if attempt == max_attempts - 1 {
-                                    return Err(format!("structured output validation failed after {} repair attempt(s): {}", attempt, last_err));
+            for (pi, pname) in provider_names.iter().enumerate() {
+                let provider = build_provider(prog, pname, force_mock);
+                // Exact inference cache (opt-in): key covers provider/model, instruction,
+                // input, schema and sampling config. Cached values were validated before storing.
+                let cache_key = hash_value(
+                    &serde_json::json!({"provider": pname, "model": provider.name(), "instruction": instruction, "input": input_val.to_json(), "schema": schema_name, "temp": temp, "max_out": budget_max_out}),
+                );
+                if inference_cache_enabled() {
+                    if let Some((v, pt, ct)) = inference_cache_get(&cache_key) {
+                        return Ok((
+                            v,
+                            pt,
+                            ct,
+                            NodeProfile {
+                                escalations,
+                                cache_hit: true,
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                }
+                let mut cur_instruction = instruction.clone();
+                let mut validation_ms = 0.0f64;
+                let mut accepted: Option<(Value, Option<i64>, Option<i64>, NodeProfile)> = None;
+                for attempt in 0..max_attempts {
+                    let c = match provider.complete_structured(
+                        &cur_instruction,
+                        &input_val,
+                        schema,
+                        temp,
+                        budget_max_out,
+                    ) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            last_err = format!("infer failed (attempt {}): {}", attempt, e);
+                            break;
+                        }
+                    };
+                    let prof = NodeProfile {
+                        prompt_ms: c.prompt_ms,
+                        schema_ms: c.schema_ms,
+                        ttft_ms: c.ttft_ms,
+                        gen_ms: c.gen_ms,
+                        validation_ms,
+                        repair_attempts: attempt,
+                        escalations,
+                        cache_hit: false,
+                    };
+                    match schema {
+                        Some(sc) => {
+                            let tv = Instant::now();
+                            let vr = validate_against_schema(&c.value, sc, &prog.enum_map());
+                            validation_ms += tv.elapsed().as_secs_f64() * 1000.0;
+                            match vr {
+                                Ok(()) => {
+                                    let low_conf = match node.min_confidence {
+                                        Some(mc) => c
+                                            .value
+                                            .field("confidence")
+                                            .and_then(|f| f.as_f64())
+                                            .map(|conf| conf < mc)
+                                            .unwrap_or(false),
+                                        None => false,
+                                    };
+                                    if low_conf && pi + 1 < provider_names.len() {
+                                        last_err = format!(
+                                            "confidence below min_confidence {}",
+                                            node.min_confidence.unwrap_or(0.0)
+                                        );
+                                    } else {
+                                        accepted = Some((
+                                            c.value,
+                                            c.prompt_tokens,
+                                            c.completion_tokens,
+                                            NodeProfile {
+                                                validation_ms,
+                                                ..prof
+                                            },
+                                        ));
+                                    }
+                                    break;
+                                }
+                                Err(e) => {
+                                    last_err = e;
+                                    cur_instruction = format!("{} Previous output was INVALID: {}. Return ONLY a JSON object matching the schema exactly.", instruction, last_err);
                                 }
                             }
                         }
+                        None => {
+                            accepted = Some((c.value, c.prompt_tokens, c.completion_tokens, prof));
+                            break;
+                        }
                     }
-                    None => return Ok((c.value, c.prompt_tokens, c.completion_tokens, prof)),
+                }
+                if let Some((v, pt, ct, prof)) = accepted {
+                    if inference_cache_enabled() {
+                        inference_cache_put(&cache_key, v.clone(), pt, ct);
+                    }
+                    return Ok((v, pt, ct, prof));
+                }
+                if pi + 1 < provider_names.len() {
+                    escalations += 1;
+                } else {
+                    return Err(format!(
+                        "infer validation failed after {} attempt(s) on provider {}: {}",
+                        max_attempts, pname, last_err
+                    ));
                 }
             }
             Err(format!("infer validation failed: {}", last_err))
@@ -583,6 +765,8 @@ fn execute_heavy(
                 gen_ms: c.gen_ms,
                 validation_ms: 0.0,
                 repair_attempts: 0,
+                escalations: 0,
+                cache_hit: false,
             };
             if !node.choices.contains(&c.value.as_text()) && !c.value.as_text().is_empty() {
                 // provider returned free text; constrain to choices if possible

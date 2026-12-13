@@ -4,12 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Effect {
     Pure,
+    /// Reads external state (freshness-bound; cache only with TTL rules).
+    Read,
+    /// Model inference (nondeterministic; never blindly reused or removed).
     Inference,
     Io,
     ToolCall,
     StateMutation,
     Random,
     Network,
+    /// External write that cannot simply be undone (explicit approval policy).
+    Irreversible,
 }
 
 #[derive(Debug, Clone)]
@@ -467,8 +472,32 @@ fn check_stmts(
                 provider,
                 input,
                 output,
+                fallback_provider,
+                min_confidence,
                 ..
             } => {
+                if let Some(fb) = fallback_provider {
+                    if p.provider(fb).is_none() {
+                        diags.push(Diagnostic {
+                            code: "TYPE046".into(),
+                            message: format!("unknown fallback provider '{}'", fb),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
+                if let Some(mc) = min_confidence {
+                    if !(0.0..=1.0).contains(mc) {
+                        diags.push(Diagnostic {
+                            code: "TYPE047".into(),
+                            message: format!("min_confidence {} outside [0.0, 1.0]", mc),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
                 if p.provider(provider).is_none() {
                     diags.push(Diagnostic {
                         code: "TYPE041".into(),
@@ -611,8 +640,11 @@ pub fn workflow_effects(w: &WorkflowDecl) -> BTreeSet<Effect> {
                     s.insert(Effect::Network);
                 }
                 StmtKind::ActLet { .. } => {
+                    // Conservative: external actions are writes and may be irreversible.
+                    // The optimizer never merges, reorders, or removes them.
                     s.insert(Effect::ToolCall);
                     s.insert(Effect::Io);
+                    s.insert(Effect::Irreversible);
                 }
                 StmtKind::Parallel(inner) => walk(inner, s),
                 _ => {}
@@ -628,11 +660,13 @@ pub fn workflow_effects(w: &WorkflowDecl) -> BTreeSet<Effect> {
 pub fn effect_name(e: Effect) -> &'static str {
     match e {
         Effect::Pure => "Pure",
+        Effect::Read => "Read",
         Effect::Inference => "Inference",
         Effect::Io => "IO",
         Effect::ToolCall => "ToolCall",
         Effect::StateMutation => "StateMutation",
         Effect::Random => "Random",
         Effect::Network => "Network",
+        Effect::Irreversible => "Irreversible",
     }
 }

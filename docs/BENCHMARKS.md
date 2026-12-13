@@ -109,6 +109,41 @@ supports guarded specialized artifacts per request. Eliminates process spawn (~5
 and recompilation (~1 ms) per run; end-to-end saving measured ≈7 ms/run avg at
 ~800 ms model latency (HTTP + trace-write overhead offsets most of the spawn saving).
 
+## Routing, caching, durability (v0.3.0 additions)
+
+- **Model routing/cascade** (`infer … { fallback: large; min_confidence: 0.9 }`):
+  primary provider first; escalates on validation failure (after repair) or
+  self-reported `confidence` below threshold. Mechanism unit-tested (mock
+  escalation recorded). Caveat measured: SmolLM2-360M reports confidence 1.0 on
+  garbage output (`findings: ["string",…]`) — self-confidence is a weak routing
+  signal for tiny models; validation-failure escalation is the robust trigger.
+- **Exact inference cache** (opt-in `ASTER_INFERENCE_CACHE=1`, daemon-persistent,
+  key = provider/model + instruction + input + schema + sampling): identical
+  repeat request measured **966 ms → 6 ms**, `cache_hit=true` in trace, identical
+  result. Semantic (similarity) caching deliberately not shipped — needs
+  embeddings + verified thresholds (vCache/Krites are the references).
+- **Durable checkpoint/resume** (`aster run --checkpoint-dir`, `--resume-from`):
+  completed nodes restored, `act` never re-executed (resume run: `model_calls=0`,
+  checkpoint-marked trace nodes; input-hash mismatch rejected). Unit-tested.
+- **Observability**: `aster trace export <run> --format otel` emits OTLP JSON spans
+  (verified: 5 spans/run with token/cache/repair/escalation attributes);
+  `aster plan --explain` prints effect-aware optimization eligibility per node.
+
+## Prompt optimization experiment (`scripts/prompt_opt.py`, 120 train / 30 holdout)
+
+| Variant | Train correct | Holdout correct |
+|---|---|---|
+| V0 short instruction | 49.2% | — |
+| V1 enriched (current ASTER instruction) | 61.7% | 66.7% (20/30) |
+| V2 few-shot | 52.5% | — |
+| V3 keyword hints | 54.2% | — |
+| V4 reversed category order | **68.3%** (selected) | 66.7% (20/30) |
+
+Instruction wording swings train accuracy by ~19 pts — but the train-selected
+variant **tied** the baseline on untouched holdout. Selection overfit; current
+instruction kept. Lesson recorded: optimize prompts offline, confirm on holdout,
+ship the baseline unless the win generalizes. Raw: `fixtures/prompt_opt_results.json`.
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +

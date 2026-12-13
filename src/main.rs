@@ -18,7 +18,7 @@ use std::time::Instant;
 #[derive(ClapParser)]
 #[command(
     name = "aster",
-    version = "0.2.0",
+    version = "0.3.0",
     about = "ASTER — AI-native typed workflow language, compiler and Cognitive JIT runtime (v0.1)"
 )]
 struct Cli {
@@ -55,6 +55,10 @@ enum Cmd {
         traces: Option<PathBuf>,
         #[arg(long)]
         specialized: Option<PathBuf>,
+        #[arg(long)]
+        checkpoint_dir: Option<PathBuf>,
+        #[arg(long)]
+        resume_from: Option<PathBuf>,
     },
     /// Compile to AIR JSON artifact
     Build {
@@ -73,6 +77,8 @@ enum Cmd {
         format: Option<String>,
         #[arg(long)]
         optimize: bool,
+        #[arg(long)]
+        explain: bool,
     },
     /// Trace inspection
     Trace {
@@ -121,6 +127,14 @@ enum TraceCmd {
     },
     Show {
         run_id: String,
+    },
+    /// Export a run as OpenTelemetry (OTLP JSON) spans for external observability tools
+    Export {
+        run_id: String,
+        #[arg(long, default_value = "otel")]
+        format: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -184,7 +198,7 @@ fn run(cli: Cli) -> Result<u8> {
             )?;
             std::fs::write(
                 base.join("Cargo.toml"),
-                "[package]\nname = \"aster-project\"\nversion = \"0.2.0\"\nedition = \"2021\"\n",
+                "[package]\nname = \"aster-project\"\nversion = \"0.3.0\"\nedition = \"2021\"\n",
             )?;
             println!(
                 "Initialized ASTER project '{}' with examples/main.ast",
@@ -246,6 +260,8 @@ fn run(cli: Cli) -> Result<u8> {
             mock,
             traces,
             specialized,
+            checkpoint_dir,
+            resume_from,
         } => {
             let t_parse = Instant::now();
             let prog = load_program(&file)?;
@@ -256,19 +272,23 @@ fn run(cli: Cli) -> Result<u8> {
             let w = prog
                 .workflow(workflow.as_deref())
                 .ok_or_else(|| anyhow!("workflow not found"))?;
-            let t_lower = Instant::now();
-            let graph = aster_lib::ir::lower(&prog, w);
-            let lower_ms = t_lower.elapsed().as_secs_f64() * 1000.0;
-            let input_json: serde_json::Value = match input {
-                Some(p) => parse_json_file(&p)?,
-                None => serde_json::json!({"value": ""}),
-            };
             let spec: Option<SpecializedWorkflow> = match specialized {
                 Some(p) => {
                     let txt = std::fs::read_to_string(&p)?;
                     Some(serde_json::from_str(&txt).context("parse specialized artifact")?)
                 }
                 None => None,
+            };
+            let t_lower = Instant::now();
+            // Specialized runs execute the artifact's optimized graph (guards still enforced in execute()).
+            let graph = match &spec {
+                Some(s) if s.graph.is_some() => s.graph.clone().unwrap(),
+                _ => aster_lib::ir::lower(&prog, w),
+            };
+            let lower_ms = t_lower.elapsed().as_secs_f64() * 1000.0;
+            let input_json: serde_json::Value = match input {
+                Some(p) => parse_json_file(&p)?,
+                None => serde_json::json!({"value": ""}),
             };
             let cfg = RuntimeConfig {
                 force_mock: mock
@@ -277,6 +297,8 @@ fn run(cli: Cli) -> Result<u8> {
                         .unwrap_or(false),
                 record_content: false,
                 specialized: spec,
+                checkpoint_dir: checkpoint_dir.clone(),
+                resume_from: resume_from.clone(),
             };
             let t0 = Instant::now();
             let outcome =
@@ -299,6 +321,9 @@ fn run(cli: Cli) -> Result<u8> {
             );
             if let Some(r) = &outcome.fallback_reason {
                 println!("fallback: {}", r);
+            }
+            if let Some(cp) = &outcome.checkpoint_path {
+                println!("checkpoint: {}", cp.display());
             }
             if std::env::var("ASTER_PROFILE")
                 .map(|v| v == "1")
@@ -360,6 +385,7 @@ fn run(cli: Cli) -> Result<u8> {
             file,
             format,
             optimize,
+            explain,
         } => {
             let prog = load_program(&file)?;
             check_or_die(&prog, false)?;
@@ -370,6 +396,37 @@ fn run(cli: Cli) -> Result<u8> {
                 graph = g2;
                 for x in n {
                     println!("// {}", x);
+                }
+            }
+            if explain {
+                println!("Explain-plan (effect-aware optimization eligibility):");
+                for n in &graph.nodes {
+                    let elig = match n.kind {
+                        aster_lib::ir::NodeKind::Compute | aster_lib::ir::NodeKind::Constant => {
+                            "Pure: fold/CSE/cache/DCE-safe"
+                        }
+                        aster_lib::ir::NodeKind::Infer => {
+                            if n.fallback_provider.is_some() {
+                                "Model: repair + cascade route (fallback declared)"
+                            } else {
+                                "Model: repair; no blind reuse/removal"
+                            }
+                        }
+                        aster_lib::ir::NodeKind::Decide => "Model: bounded choice; no blind reuse",
+                        aster_lib::ir::NodeKind::ToolCall => {
+                            "Write/Irreversible: approval-gated; checkpointed; never merged/reordered"
+                        }
+                        aster_lib::ir::NodeKind::Verify => "Contract: executed, never optimized away",
+                        _ => "structural",
+                    };
+                    println!(
+                        "  n{} {} effects={:?} deps={:?} :: {}",
+                        n.id,
+                        n.kind.name(),
+                        n.effects,
+                        n.deps,
+                        elig
+                    );
                 }
             }
             match format.as_deref() {
@@ -416,6 +473,72 @@ fn run(cli: Cli) -> Result<u8> {
                         Ok(2)
                     }
                 },
+                TraceCmd::Export {
+                    run_id,
+                    format,
+                    out,
+                } => {
+                    if format != "otel" {
+                        println!("unsupported export format '{}' (only otel)", format);
+                        return Ok(2);
+                    }
+                    match store.get(&run_id)? {
+                        Some(t) => {
+                            // OTLP JSON: one span per node. Start offsets are cumulative
+                            // durations in node order (traces store durations, not wall clocks).
+                            let trace_id =
+                                aster_lib::trace::hash_value(&serde_json::json!(t.run_id))[..32]
+                                    .to_string();
+                            let mut spans = Vec::new();
+                            let mut offset_ns: u64 = 0;
+                            for n in &t.nodes {
+                                let dur_ns = (n.duration_ms * 1_000_000.0) as u64;
+                                spans.push(serde_json::json!({
+                                    "traceId": trace_id,
+                                    "spanId": format!("{:016x}", n.node_id as u64 + 1),
+                                    "name": format!("{}.{}", n.kind, n.label),
+                                    "kind": 1,
+                                    "startTimeUnixNano": offset_ns.to_string(),
+                                    "endTimeUnixNano": (offset_ns + dur_ns).to_string(),
+                                    "attributes": [
+                                        {"key": "aster.workflow", "value": {"stringValue": t.workflow}},
+                                        {"key": "aster.node_id", "value": {"intValue": n.node_id.to_string()}},
+                                        {"key": "aster.duration_ms", "value": {"doubleValue": n.duration_ms}},
+                                        {"key": "aster.prompt_tokens", "value": {"intValue": n.prompt_tokens.unwrap_or(0).to_string()}},
+                                        {"key": "aster.completion_tokens", "value": {"intValue": n.completion_tokens.unwrap_or(0).to_string()}},
+                                        {"key": "aster.cache_status", "value": {"stringValue": n.cache_status}},
+                                        {"key": "aster.cache_hit", "value": {"boolValue": n.cache_hit}},
+                                        {"key": "aster.repair_attempts", "value": {"intValue": n.repair_attempts.to_string()}},
+                                        {"key": "aster.escalations", "value": {"intValue": n.escalations.to_string()}},
+                                        {"key": "aster.ttft_ms", "value": {"doubleValue": n.ttft_ms}},
+                                        {"key": "gen_ai.usage.input_tokens", "value": {"intValue": n.prompt_tokens.unwrap_or(0).to_string()}},
+                                        {"key": "gen_ai.usage.output_tokens", "value": {"intValue": n.completion_tokens.unwrap_or(0).to_string()}},
+                                    ],
+                                }));
+                                offset_ns += dur_ns;
+                            }
+                            let doc = serde_json::json!({
+                                "resourceSpans": [{
+                                    "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "aster"}}]},
+                                    "scopeSpans": [{"scope": {"name": "aster.runtime", "version": "0.3.0"}, "spans": spans}],
+                                }],
+                            });
+                            let text = serde_json::to_string_pretty(&doc)?;
+                            match out {
+                                Some(p) => {
+                                    std::fs::write(&p, &text)?;
+                                    println!("wrote {} ({} spans)", p.display(), t.nodes.len());
+                                }
+                                None => println!("{}", text),
+                            }
+                            Ok(0)
+                        }
+                        None => {
+                            println!("run '{}' not found (db: {})", run_id, store.db_file());
+                            Ok(2)
+                        }
+                    }
+                }
             }
         }
         Cmd::Optimize {
@@ -430,6 +553,10 @@ fn run(cli: Cli) -> Result<u8> {
             let graph = aster_lib::ir::lower(&prog, w);
             let all_traces = load_traces_from_dir(&traces);
             let mut spec = analyze_traces(&all_traces, &w.name).map_err(|e| anyhow!("{}", e))?;
+            // Embed the statically optimized graph: specialized runs execute the
+            // folded/DCE'd IR (under guards), falling back to dynamic execution on mismatch.
+            let (opt_graph, _notes) = optimize_static(&graph, &prog);
+            spec.graph = Some(opt_graph);
             if spec.contains_side_effects {
                 println!("WARNING: traces contain act side effects; specialized artifact will refuse blind replay (guards enforce fallback). Human approval required before any side-effect reuse.");
             }
@@ -455,6 +582,8 @@ fn run(cli: Cli) -> Result<u8> {
                         force_mock: true,
                         record_content: false,
                         specialized: None,
+                        checkpoint_dir: None,
+                        resume_from: None,
                     };
                     let base = execute(&prog, &graph, &input_json, &cfg_b);
                     if base.is_ok() {
@@ -465,6 +594,8 @@ fn run(cli: Cli) -> Result<u8> {
                         force_mock: true,
                         record_content: false,
                         specialized: Some(spec.clone()),
+                        checkpoint_dir: None,
+                        resume_from: None,
                     };
                     let got = execute(&prog, &graph, &input_json, &cfg_s);
                     match got {
@@ -569,6 +700,8 @@ fn run(cli: Cli) -> Result<u8> {
                 force_mock: !real_bench,
                 record_content: false,
                 specialized: None,
+                checkpoint_dir: None,
+                resume_from: None,
             };
             let run_n = |g: &aster_lib::ir::AirGraph, label: &str| -> (Vec<f64>, i64, i64) {
                 let mut times = Vec::new();
@@ -756,7 +889,7 @@ fn handle_conn(
         return respond(
             &mut stream,
             200,
-            &serde_json::json!({"ok": true, "version": "0.2.0", "service": "aster-daemon"}),
+            &serde_json::json!({"ok": true, "version": "0.3.0", "service": "aster-daemon"}),
         );
     }
     if method != "POST" || path != "/run" {
@@ -866,12 +999,18 @@ fn handle_conn(
                 .ok()
                 .and_then(|t| serde_json::from_str::<SpecializedWorkflow>(&t).ok())
         });
+    let exec_graph = match &spec {
+        Some(s) if s.graph.is_some() => s.graph.clone().unwrap(),
+        _ => graph.clone(),
+    };
     let cfg = RuntimeConfig {
         force_mock: mock_req,
         record_content: false,
         specialized: spec,
+        checkpoint_dir: None,
+        resume_from: None,
     };
-    match execute(&prog, &graph, &input_json, &cfg) {
+    match execute(&prog, &exec_graph, &input_json, &cfg) {
         Ok(outcome) => {
             let _ = store.record(&outcome.trace);
             let mut timings = outcome.profile_totals.clone();

@@ -30,6 +30,10 @@ pub struct NodeTrace {
     pub validation_ms: f64,
     #[serde(default)]
     pub repair_attempts: i64,
+    #[serde(default)]
+    pub escalations: i64,
+    #[serde(default)]
+    pub cache_hit: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunTrace {

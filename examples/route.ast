@@ -1,0 +1,40 @@
+provider small = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL_SMALL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+provider large = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+schema Analysis {
+    summary: Text
+    findings: List<Text>
+    confidence: Float[0.0, 1.0]
+}
+
+workflow analyze(input: Text) -> Analysis {
+    budget {
+        max_output_tokens: 512
+        timeout: 30s
+    }
+
+    let result = infer small {
+        input: input
+        instruction: "Analyze the supplied information."
+        output: Analysis
+        temperature: 0.0
+        fallback: large
+        min_confidence: 0.9
+    }
+
+    verify result {
+        assert result.confidence >= 0.0
+        assert result.confidence <= 1.0
+    }
+
+    return result
+}

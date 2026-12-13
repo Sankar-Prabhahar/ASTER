@@ -15,6 +15,10 @@ pub struct SpecializedWorkflow {
     pub contains_side_effects: bool,
     pub created_at: String,
     pub validation: ValidationReport,
+    /// Statically optimized AIR graph (fold/CSE/DCE applied at compile time).
+    /// Executed under guards when present; falls back to dynamic execution on guard failure.
+    #[serde(default)]
+    pub graph: Option<crate::ir::AirGraph>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -147,7 +151,7 @@ pub fn analyze_traces(traces: &[RunTrace], workflow: &str) -> Result<Specialized
     }
     Ok(SpecializedWorkflow {
         workflow: workflow.to_string(),
-        version: "0.2.0-spec1".into(),
+        version: "0.3.0-spec1".into(),
         source_traces: mine.len(),
         stable_nodes: stable,
         varying_inputs: varying,
@@ -160,6 +164,7 @@ pub fn analyze_traces(traces: &[RunTrace], workflow: &str) -> Result<Specialized
         contains_side_effects: has_act,
         created_at: now_iso(),
         validation: ValidationReport::default(),
+        graph: None,
     })
 }
 

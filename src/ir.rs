@@ -36,6 +36,10 @@ pub struct Node {
     // payloads (one used depending on kind)
     pub expr: Option<Expr>,
     pub provider: Option<String>,
+    #[serde(default)]
+    pub fallback_provider: Option<String>,
+    #[serde(default)]
+    pub min_confidence: Option<f64>,
     pub instruction: Option<String>,
     pub output_schema: Option<String>,
     pub temperature: Option<f64>,
@@ -94,6 +98,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
             span,
             expr: None,
             provider: None,
+            fallback_provider: None,
+            min_confidence: None,
             instruction: None,
             output_schema: None,
             temperature: None,
@@ -161,6 +167,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         tool: None,
                         input_expr: None,
                         asserts: vec![],
+                        fallback_provider: None,
+                        min_confidence: None,
                         var: Some(name.clone()),
                     });
                     var_node.insert(name.clone(), id);
@@ -175,6 +183,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                     instruction,
                     output,
                     temperature,
+                    fallback_provider,
+                    min_confidence,
                     ..
                 } => {
                     let deps: Vec<usize> = expr_vars(input)
@@ -199,6 +209,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         tool: None,
                         input_expr: Some(input.clone()),
                         asserts: vec![],
+                        fallback_provider: fallback_provider.clone(),
+                        min_confidence: *min_confidence,
                         var: Some(var.clone()),
                     });
                     var_node.insert(var.clone(), id);
@@ -234,6 +246,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         tool: None,
                         input_expr: Some(input.clone()),
                         asserts: vec![],
+                        fallback_provider: None,
+                        min_confidence: None,
                         var: Some(var.clone()),
                     });
                     var_node.insert(var.clone(), id);
@@ -280,6 +294,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         tool: Some(tool.clone()),
                         input_expr: Some(input.clone()),
                         asserts: vec![],
+                        fallback_provider: None,
+                        min_confidence: None,
                         var: Some(var.clone()),
                     });
                     var_node.insert(var.clone(), id);
@@ -310,6 +326,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         tool: None,
                         input_expr: None,
                         asserts: asserts.clone(),
+                        fallback_provider: None,
+                        min_confidence: None,
                         var: Some(target.clone()),
                     });
                     let _ = id;
@@ -338,6 +356,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         tool: None,
                         input_expr: None,
                         asserts: vec![],
+                        fallback_provider: None,
+                        min_confidence: None,
                         var: None,
                     });
                     let mut dummy = None;
@@ -378,6 +398,8 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         tool: None,
                         input_expr: None,
                         asserts: vec![],
+                        fallback_provider: None,
+                        min_confidence: None,
                         var: None,
                     });
                     *return_node = Some(id);
