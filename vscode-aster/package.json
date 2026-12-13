@@ -1,0 +1,45 @@
+{
+  "name": "aster-lang",
+  "displayName": "ASTER Language",
+  "description": "Syntax highlighting, snippets and commands for ASTER (.ast) workflows",
+  "version": "0.5.0",
+  "publisher": "aster-project",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "activationEvents": [],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "aster",
+        "aliases": ["ASTER", "aster"],
+        "extensions": [".ast"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "aster", "scopeName": "source.aster", "path": "./syntaxes/aster.tmLanguage.json" }
+    ],
+    "snippets": [
+      { "language": "aster", "path": "./snippets/aster.json" }
+    ],
+    "commands": [
+      { "command": "aster.check", "title": "ASTER: Check File" },
+      { "command": "aster.plan", "title": "ASTER: Show Execution Plan" },
+      { "command": "aster.runMock", "title": "ASTER: Run (mock provider)" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "aster.check", "when": "editorLangId == aster", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "ASTER",
+      "properties": {
+        "aster.binaryPath": { "type": "string", "default": "aster", "description": "Path to the aster CLI binary" },
+        "aster.daemonUrl": { "type": "string", "default": "http://127.0.0.1:8787", "description": "ASTER daemon URL (aster serve)" }
+      }
+    }
+  },
+  "scripts": { "vscode:prepublish": "echo ok" }
+}

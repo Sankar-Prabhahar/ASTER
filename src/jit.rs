@@ -27,6 +27,10 @@ pub struct ValidationReport {
     pub holdout_passed: usize,
     pub baseline_success_rate: f64,
     pub specialized_success_rate: f64,
+    #[serde(default)]
+    pub baseline_correct_rate: f64,
+    #[serde(default)]
+    pub false_deterministic_rate: f64,
     pub fallback_rate: f64,
     pub notes: Vec<String>,
 }
@@ -151,7 +155,7 @@ pub fn analyze_traces(traces: &[RunTrace], workflow: &str) -> Result<Specialized
     }
     Ok(SpecializedWorkflow {
         workflow: workflow.to_string(),
-        version: "0.4.0-spec1".into(),
+        version: "0.5.0-spec1".into(),
         source_traces: mine.len(),
         stable_nodes: stable,
         varying_inputs: varying,
@@ -173,13 +177,32 @@ pub fn analyze_traces(traces: &[RunTrace], workflow: &str) -> Result<Specialized
 /// classifier for the schema's enum field + per-class mode for its Int field.
 /// Requires >=12 examples across >=2 classes with >=3 per class; tokens need
 /// precision >=0.8 and support >=2. Returns JSON rules for a LearnedInfer node.
+pub fn wilson_lower(successes: usize, total: usize) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    let z = 1.96f64;
+    let n = total as f64;
+    let phat = successes as f64 / n;
+    let denom = 1.0 + z * z / n;
+    let centre = phat + z * z / (2.0 * n);
+    let margin = z * ((phat * (1.0 - phat) / n) + (z * z) / (4.0 * n * n)).sqrt();
+    ((centre - margin) / denom).max(0.0)
+}
+
+/// Selective trace compilation: learn deterministic replacement rules ONLY from
+/// independently confirmed executions (schema-valid AND verify-passed). Gates:
+/// - >=20 verified examples, >=5 verified per class
+/// - per-token precision >= 0.85 with Wilson 95% CI lower bound >= 0.6, support >= 3
+/// - contradiction ban: tokens with support >=2 in >=2 classes are excluded
+/// - classifier reliability (self-check on training pairs) with CI recorded
+/// - rules pin model/prompt/schema versions; any drift invalidates at runtime
 pub fn learn_rules(
     prog: &Program,
     w: &WorkflowDecl,
     traces: &[RunTrace],
 ) -> Result<serde_json::Value, String> {
-    // Target: first InferLet whose output schema has an enum-typed field.
-    let mut target: Option<(String, String, String, f64, SchemaDecl, String)> = None; // var,provider,instr,temp,schema,enum_field
+    let mut target: Option<(String, String, String, f64, SchemaDecl, String)> = None;
     for st in flat_stmts(&w.stmts) {
         if let StmtKind::InferLet {
             var,
@@ -213,10 +236,25 @@ pub fn learn_rules(
     let (tvar, tprovider, tinstr, ttemp, schema, enum_field) =
         target.ok_or("no infer node with enum-typed output schema to compile")?;
     let mut pairs: Vec<(String, serde_json::Value)> = Vec::new();
+    let mut total_candidates = 0usize;
+    let mut versions: (Option<String>, Option<String>, Option<String>) = (None, None, None);
     for t in traces.iter().filter(|t| t.workflow == w.name && t.success) {
         for n in &t.nodes {
             if n.kind == "Infer" && n.var.as_deref() == Some(tvar.as_str()) {
                 if let (Some(iv), Some(ov)) = (&n.input_value, &n.output_value) {
+                    total_candidates += 1;
+                    if n.confirmed != Some(true) {
+                        continue;
+                    }
+                    if versions.0.is_none() {
+                        versions.0 = n.model_id.clone();
+                    }
+                    if versions.1.is_none() {
+                        versions.1 = n.prompt_version.clone();
+                    }
+                    if versions.2.is_none() {
+                        versions.2 = n.schema_version.clone();
+                    }
                     let text = match iv {
                         serde_json::Value::String(s) => s.clone(),
                         other => other.to_string(),
@@ -226,10 +264,9 @@ pub fn learn_rules(
             }
         }
     }
-    if pairs.len() < 12 {
-        return Err(format!("insufficient content-recorded traces for compilation: found {} infer examples (record with ASTER_RECORD_CONTENT=1; need >=12)", pairs.len()));
+    if pairs.len() < 20 {
+        return Err(format!("insufficient VERIFIED examples for compilation: {}/{} traces confirmed (need >=20; schema validity alone is not semantic correctness — record with ASTER_RECORD_CONTENT=1 and ensure verify blocks pass)", pairs.len(), total_candidates));
     }
-    // class counts
     let mut class_counts: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
     for (_, ov) in &pairs {
@@ -239,13 +276,12 @@ pub fn learn_rules(
     }
     let classes: Vec<&String> = class_counts
         .iter()
-        .filter(|(_, c)| **c >= 3)
+        .filter(|(_, c)| **c >= 5)
         .map(|(k, _)| k)
         .collect();
     if classes.len() < 2 {
-        return Err(format!("insufficient class coverage for compilation: classes={:?} (need >=2 classes with >=3 examples)", class_counts));
+        return Err(format!("insufficient verified class coverage: {:?} (need >=2 classes with >=5 verified examples)", class_counts));
     }
-    // token precision/support per class
     let mut tok_total: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
     let mut tok_class: std::collections::BTreeMap<
@@ -271,17 +307,67 @@ pub fn learn_rules(
         let mut kws: Vec<String> = Vec::new();
         for (tok, per) in &tok_class {
             let support = per.get(*cls).copied().unwrap_or(0);
-            if support >= 2 {
-                let total = tok_total.get(tok).copied().unwrap_or(0);
-                if total > 0 && (support as f64 / total as f64) >= 0.8 {
-                    kws.push(tok.clone());
-                }
+            if support < 3 {
+                continue;
+            }
+            // contradiction ban: token with real support in another class
+            let contradicts = per.iter().any(|(c2, n2)| c2 != *cls && *n2 >= 2);
+            if contradicts {
+                continue;
+            }
+            let total = tok_total.get(tok).copied().unwrap_or(0);
+            // Selective token gate: high point precision AND Wilson CI lower >= 0.6.
+            // The classifier-level reliability gate (>=0.8 CI) is the compilation backstop.
+            if total > 0
+                && (support as f64 / total as f64) >= 0.85
+                && wilson_lower(support, total) >= 0.6
+            {
+                kws.push(tok.clone());
             }
         }
         kws.sort();
         keywords.insert((*cls).clone(), serde_json::json!(kws));
     }
-    // Int field mode per class
+    // Reliability: self-check classifier coverage/accuracy on verified pairs.
+    let mut confident = 0usize;
+    let mut correct = 0usize;
+    for (text, ov) in &pairs {
+        let true_cls = match ov.get(&enum_field).and_then(|v| v.as_str()) {
+            Some(c) => c,
+            None => continue,
+        };
+        let toks = crate::runtime::tokenize_words(text);
+        let mut scored: Vec<(String, usize)> = keywords
+            .iter()
+            .map(|(c, kws)| {
+                let s = kws
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter(|k| k.as_str().map(|x| toks.contains(x)).unwrap_or(false))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                (c.clone(), s)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.1.cmp(&a.1));
+        if scored.len() >= 2 && scored[0].1 >= 1 && scored[0].1 > scored[1].1 {
+            confident += 1;
+            if scored[0].0 == true_cls {
+                correct += 1;
+            }
+        }
+    }
+    let reliability = if confident > 0 {
+        correct as f64 / confident as f64
+    } else {
+        0.0
+    };
+    let reliability_ci = wilson_lower(correct, confident);
+    if reliability_ci < 0.8 {
+        return Err(format!("learned classifier reliability too low: {:.2} (Wilson CI lower {:.2}, confident {}/{}) — refusing to compile", reliability, reliability_ci, confident, pairs.len()));
+    }
     let int_field = schema
         .fields
         .iter()
@@ -325,6 +411,9 @@ pub fn learn_rules(
         .filter(|f| f.ty.base() == "Text")
         .map(|f| f.name.clone())
         .collect();
+    let lens: Vec<usize> = pairs.iter().map(|(t, _)| t.chars().count()).collect();
+    let len_min = lens.iter().min().copied().unwrap_or(0);
+    let len_max = lens.iter().max().copied().unwrap_or(0);
     Ok(serde_json::json!({
         "schema": schema.name,
         "enum_field": enum_field,
@@ -337,6 +426,15 @@ pub fn learn_rules(
         "instruction": tinstr,
         "temperature": ttemp,
         "trained_on": pairs.len(),
+        "verified_only": true,
+        "reliability": reliability,
+        "reliability_ci_lower": reliability_ci,
+        "coverage_on_train": if pairs.is_empty() { 0.0 } else { confident as f64 / pairs.len() as f64 },
+        "model_id": versions.0,
+        "prompt_version": versions.1,
+        "schema_version": versions.2,
+        "input_len_min": len_min,
+        "input_len_max": len_max,
     }))
 }
 

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "ASTER",
+  "scopeName": "source.aster",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#builtins" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [{ "name": "comment.line.double-slash.aster", "match": "//.*$" }]
+    },
+    "strings": {
+      "patterns": [{ "name": "string.quoted.double.aster", "match": "\"(?:\\\\.|[^\"\\\\])*\"" }]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.aster", "match": "\\b(provider|schema|enum|workflow|budget|infer|decide|act|verify|compute|parallel|return|let|assert|fallback|openai_compatible)\\b" },
+        { "name": "keyword.operator.aster", "match": "(->|=>|>=|<=|==|!=|&&|\\|\\|)" }
+      ]
+    },
+    "types": {
+      "patterns": [
+        { "name": "support.type.aster", "match": "\\b(Text|Int|Float|Bool|Bytes|Json|Duration|Path|List|Map|Option|Result|Candidate|Verified|Schema)(\\s*<[^>]+>)?\\b" },
+        { "name": "entity.name.type.aster", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "numbers": {
+      "patterns": [{ "name": "constant.numeric.aster", "match": "\\b\\d+(\\.\\d+)?\\b" }]
+    },
+    "builtins": {
+      "patterns": [
+        { "name": "support.function.builtin.aster", "match": "\\b(trim|lower|upper|length|concat|abs|min|max|contains|parse_int|parse_float|to_text|clamp_int|count_words|env|env_optional)\\b" },
+        { "name": "variable.language.aster", "match": "\\b(true|false)\\b" }
+      ]
+    }
+  }
+}

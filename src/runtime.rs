@@ -461,6 +461,10 @@ pub fn execute(
                                 t.repair_attempts = prof.repair_attempts;
                                 t.escalations = prof.escalations;
                                 t.cache_hit = prof.cache_hit;
+                                t.model_id = prof.model_id.clone();
+                                t.prompt_version = prof.prompt_version.clone();
+                                t.schema_version = prof.schema_version.clone();
+                                t.schema_valid = prof.schema_valid;
                                 if prof.cache_hit {
                                     t.cache_status = "hit".to_string();
                                 }
@@ -511,6 +515,22 @@ pub fn execute(
             }
         }
     }
+    // Semantic verification provenance: a node is semantically verified when a later
+    // `verify` block targeting its variable passed (asserts are independent domain
+    // checks beyond schema shape). Confirmed = schema-valid AND semantically verified.
+    let verified_vars: std::collections::BTreeSet<String> = node_traces
+        .iter()
+        .filter(|t| t.kind == "Verify")
+        .filter_map(|t| t.var.clone())
+        .collect();
+    for t in node_traces.iter_mut() {
+        if let Some(var) = &t.var {
+            if verified_vars.contains(var) {
+                t.semantic_verified = Some(true);
+            }
+        }
+        t.confirmed = Some(t.schema_valid == Some(true) && t.semantic_verified == Some(true));
+    }
     // Patch fingerprints: heavy nodes (infer/decide) fingerprint from their input expression values
     for (nid, fp) in &fingerprints {
         if let Some(t) = node_traces.iter_mut().find(|t| t.node_id == *nid) {
@@ -522,7 +542,7 @@ pub fn execute(
     let trace = RunTrace {
         run_id: run_id.clone(),
         workflow: graph.workflow.clone(),
-        workflow_version: "0.4.0".into(),
+        workflow_version: "0.5.0".into(),
         started_at,
         duration_ms,
         success,
@@ -596,6 +616,12 @@ fn mk_trace(
         cache_hit: false,
         input_value: None,
         output_value: None,
+        model_id: None,
+        prompt_version: None,
+        schema_version: None,
+        schema_valid: None,
+        semantic_verified: None,
+        confirmed: None,
     }
 }
 
@@ -642,6 +668,10 @@ pub struct NodeProfile {
     pub repair_attempts: i64,
     pub escalations: i64,
     pub cache_hit: bool,
+    pub model_id: Option<String>,
+    pub prompt_version: Option<String>,
+    pub schema_version: Option<String>,
+    pub schema_valid: Option<bool>,
 }
 
 /// Degenerate-output detector: tiny models sometimes emit schema-typed placeholder
@@ -758,6 +788,42 @@ fn execute_learned(
         .ok_or("LearnedInfer node missing input")?;
     let input_val = eval_expr(&input_expr, env)?;
     let text = input_val.as_text();
+    // Rule invalidation: learned rules are pinned to model/prompt/schema versions
+    // and the training input domain. Any drift -> fall back to live inference.
+    let mut context_ok = true;
+    if let Some(mid) = rules.get("model_id").and_then(|v| v.as_str()) {
+        let pname = node.provider.clone().unwrap_or_default();
+        let cur_model = build_provider(prog, &pname, force_mock).name().to_string();
+        if cur_model != mid {
+            context_ok = false;
+        }
+    }
+    if let Some(pv) = rules.get("prompt_version").and_then(|v| v.as_str()) {
+        let cur = hash_value(&serde_json::json!(node
+            .instruction
+            .clone()
+            .unwrap_or_default()));
+        if cur != pv {
+            context_ok = false;
+        }
+    }
+    if let Some(sv) = rules.get("schema_version").and_then(|v| v.as_str()) {
+        if let Some(sc) = prog.schema(&node.output_schema.clone().unwrap_or_default()) {
+            let cur = hash_value(&crate::provider::field_schema_jsons(sc, &prog.enum_map()));
+            if cur != sv {
+                context_ok = false;
+            }
+        }
+    }
+    let text_len = text.chars().count() as u64;
+    if let (Some(lo), Some(hi)) = (
+        rules.get("input_len_min").and_then(|v| v.as_u64()),
+        rules.get("input_len_max").and_then(|v| v.as_u64()),
+    ) {
+        if text_len < lo / 2 || text_len > hi.saturating_mul(2) {
+            context_ok = false;
+        }
+    }
     let tokens = tokenize_words(&text);
     let enum_field = rules
         .get("enum_field")
@@ -784,7 +850,8 @@ fn execute_learned(
         })
         .collect();
     scored.sort_by(|a, b| b.1.cmp(&a.1));
-    let confident = scored.len() >= 2 && scored[0].1 >= 1 && scored[0].1 > scored[1].1;
+    let confident =
+        context_ok && scored.len() >= 2 && scored[0].1 >= 1 && scored[0].1 > scored[1].1;
     if confident {
         let best = scored[0].0.clone();
         let normalized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -905,6 +972,12 @@ fn execute_heavy(
                         repair_attempts: attempt,
                         escalations,
                         cache_hit: false,
+                        model_id: Some(provider.name().to_string()),
+                        prompt_version: Some(hash_value(&serde_json::json!(instruction))),
+                        schema_version: schema.map(|sc| {
+                            hash_value(&crate::provider::field_schema_jsons(sc, &prog.enum_map()))
+                        }),
+                        schema_valid: None,
                     };
                     match schema {
                         Some(sc) => {
@@ -934,6 +1007,7 @@ fn execute_heavy(
                                             c.completion_tokens,
                                             NodeProfile {
                                                 validation_ms,
+                                                schema_valid: Some(true),
                                                 ..prof
                                             },
                                         ));
@@ -986,6 +1060,10 @@ fn execute_heavy(
                 repair_attempts: 0,
                 escalations: 0,
                 cache_hit: false,
+                model_id: Some(provider.name().to_string()),
+                prompt_version: None,
+                schema_version: None,
+                schema_valid: None,
             };
             if !node.choices.contains(&c.value.as_text()) && !c.value.as_text().is_empty() {
                 // provider returned free text; constrain to choices if possible

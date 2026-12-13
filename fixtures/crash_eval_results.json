@@ -1,0 +1,9 @@
+{
+  "killed_after_act_checkpoint": true,
+  "audit_before": 19,
+  "audit_after_kill": 20,
+  "audit_after_resume": 20,
+  "duplicate_actions": 0,
+  "resume_rc": 0,
+  "resume_ok": true
+}

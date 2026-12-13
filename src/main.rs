@@ -18,7 +18,7 @@ use std::time::Instant;
 #[derive(ClapParser)]
 #[command(
     name = "aster",
-    version = "0.4.0",
+    version = "0.5.0",
     about = "ASTER — AI-native typed workflow language, compiler and Cognitive JIT runtime (v0.1)"
 )]
 struct Cli {
@@ -198,7 +198,7 @@ fn run(cli: Cli) -> Result<u8> {
             )?;
             std::fs::write(
                 base.join("Cargo.toml"),
-                "[package]\nname = \"aster-project\"\nversion = \"0.4.0\"\nedition = \"2021\"\n",
+                "[package]\nname = \"aster-project\"\nversion = \"0.5.0\"\nedition = \"2021\"\n",
             )?;
             println!(
                 "Initialized ASTER project '{}' with examples/main.ast",
@@ -522,7 +522,7 @@ fn run(cli: Cli) -> Result<u8> {
                             let doc = serde_json::json!({
                                 "resourceSpans": [{
                                     "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "aster"}}]},
-                                    "scopeSpans": [{"scope": {"name": "aster.runtime", "version": "0.4.0"}, "spans": spans}],
+                                    "scopeSpans": [{"scope": {"name": "aster.runtime", "version": "0.5.0"}, "spans": spans}],
                                 }],
                             });
                             let text = serde_json::to_string_pretty(&doc)?;
@@ -600,7 +600,10 @@ fn run(cli: Cli) -> Result<u8> {
                 let mut total = 0usize;
                 let mut passed = 0usize;
                 let mut base_ok = 0usize;
+                let mut base_correct = 0usize;
                 let mut fb = 0usize;
+                let mut learned_n = 0usize;
+                let mut false_det_n = 0usize;
                 for line in lines.lines() {
                     let line = line.trim();
                     if line.is_empty() {
@@ -619,8 +622,17 @@ fn run(cli: Cli) -> Result<u8> {
                         resume_from: None,
                     };
                     let base = execute(&prog, &graph, &input_json, &cfg_b);
-                    if base.is_ok() {
+                    if let Ok(bo) = &base {
                         base_ok += 1;
+                        let bok = match &expected {
+                            Some(exp) => {
+                                &bo.value.to_json() == exp || subset_match(&bo.value.to_json(), exp)
+                            }
+                            None => true,
+                        };
+                        if bok {
+                            base_correct += 1;
+                        }
                     }
                     // specialized (guarded)
                     let cfg_s = RuntimeConfig {
@@ -643,6 +655,16 @@ fn run(cli: Cli) -> Result<u8> {
                                 }
                                 None => true,
                             };
+                            let used_learned =
+                                o.trace.nodes.iter().any(|n| {
+                                    n.kind == "LearnedInfer" && n.cache_status == "learned"
+                                });
+                            if used_learned {
+                                learned_n += 1;
+                                if !ok {
+                                    false_det_n += 1;
+                                }
+                            }
                             if ok {
                                 passed += 1;
                             } else {
@@ -665,6 +687,16 @@ fn run(cli: Cli) -> Result<u8> {
                 } else {
                     0.0
                 };
+                report.baseline_correct_rate = if total > 0 {
+                    base_correct as f64 / total as f64
+                } else {
+                    0.0
+                };
+                report.false_deterministic_rate = if learned_n > 0 {
+                    false_det_n as f64 / learned_n as f64
+                } else {
+                    0.0
+                };
                 report.specialized_success_rate = if total > 0 {
                     passed as f64 / total as f64
                 } else {
@@ -684,6 +716,31 @@ fn run(cli: Cli) -> Result<u8> {
                 report.notes.push("no --eval holdout supplied; validation skipped (artifact NOT trusted for side effects)".into());
             }
             spec.validation = report.clone();
+            // Pre-set accuracy-loss margin gate (ASTER_JIT_ACCURACY_MARGIN, default 0.05):
+            // if the compiled (specialized) path loses more than the margin vs baseline
+            // correctness on held-out data, trace compilation is REJECTED (rules reverted).
+            let margin: f64 = std::env::var("ASTER_JIT_ACCURACY_MARGIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.05);
+            let v = &spec.validation;
+            if v.holdout_total > 0 && v.specialized_success_rate < v.baseline_correct_rate - margin
+            {
+                let msg = format!(
+                    "JIT REJECTED by pre-set margin {:.2}: specialized {:.3} vs baseline correct {:.3} on {} holdout cases; learned rules reverted to live inference",
+                    margin, v.specialized_success_rate, v.baseline_correct_rate, v.holdout_total
+                );
+                println!("{}", msg);
+                spec.validation.notes.push(msg);
+                if let Some(g) = &mut spec.graph {
+                    for n in g.nodes.iter_mut() {
+                        if n.kind == aster_lib::ir::NodeKind::LearnedInfer {
+                            n.kind = aster_lib::ir::NodeKind::Infer;
+                            n.learned_rules = None;
+                        }
+                    }
+                }
+            }
             let out_path =
                 out.unwrap_or_else(|| PathBuf::from(format!(".aster/optimized/{}.json", w.name)));
             if let Some(parent) = out_path.parent() {
@@ -787,7 +844,7 @@ fn run(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Cmd::Doctor => {
-            println!("ASTER v0.4.0 doctor");
+            println!("ASTER v0.5.0 doctor");
             println!(
                 "  rustc: {}",
                 std::process::Command::new("rustc")
@@ -1175,7 +1232,7 @@ fn handle_conn(
         return respond(
             &mut stream,
             200,
-            &serde_json::json!({"ok": true, "version": "0.4.0", "service": "aster-daemon"}),
+            &serde_json::json!({"ok": true, "version": "0.5.0", "service": "aster-daemon"}),
         );
     }
     if method != "POST" || path != "/run" {

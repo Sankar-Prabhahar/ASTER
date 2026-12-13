@@ -1,0 +1,28 @@
+{
+  "trials": [
+    {
+      "trial": 1,
+      "conc1_ms": 12983,
+      "conc1_rc": 0,
+      "conc2_ms": 15649,
+      "conc2_rc": 0,
+      "conc4_ms": 16301,
+      "conc4_rc": 0,
+      "conc8_ms": 5388,
+      "conc8_rc": 0,
+      "speedup_conc4_vs_conc1": 0.8
+    },
+    {
+      "trial": 2,
+      "conc1_ms": 13646,
+      "conc1_rc": 0,
+      "conc2_ms": 9659,
+      "conc2_rc": 0,
+      "conc4_ms": 9230,
+      "conc4_rc": 0,
+      "conc8_ms": 9707,
+      "conc8_rc": 0,
+      "speedup_conc4_vs_conc1": 1.48
+    }
+  ]
+}

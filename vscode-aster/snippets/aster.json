@@ -1,0 +1,64 @@
+{
+  "Workflow with infer and verify": {
+    "prefix": "workflow",
+    "body": [
+      "workflow ${1:name}(${2:input}: Text) -> ${3:Schema} {",
+      "\tbudget {",
+      "\t\tmax_output_tokens: 512",
+      "\t\ttimeout: 20s",
+      "\t}",
+      "",
+      "\tlet normalized = compute trim($2)",
+      "",
+      "\tlet result = infer local {",
+      "\t\tinput: normalized",
+      "\t\tinstruction: \"$4\"",
+      "\t\toutput: $3",
+      "\t\ttemperature: 0.0",
+      "\t}",
+      "",
+      "\tverify result {",
+      "\t\tassert result.$5 >= 1",
+      "\t}",
+      "",
+      "\treturn result",
+      "}"
+    ],
+    "description": "ASTER workflow with infer + verify"
+  },
+  "Schema": {
+    "prefix": "schema",
+    "body": ["schema ${1:Name} {", "\t${2:field}: ${3:Text}", "}"],
+    "description": "ASTER schema declaration"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": ["enum ${1:Name} {", "\t${2:a} ${3:b}", "}"],
+    "description": "ASTER enum declaration"
+  },
+  "Provider": {
+    "prefix": "provider",
+    "body": [
+      "provider local = openai_compatible {",
+      "\tendpoint: env(\"ASTER_BASE_URL\")",
+      "\tmodel: env(\"ASTER_MODEL\")",
+      "\tapi_key: env_optional(\"ASTER_API_KEY\")",
+      "}"
+    ],
+    "description": "OpenAI-compatible provider"
+  },
+  "Routed infer with fallback": {
+    "prefix": "route-infer",
+    "body": [
+      "let ${1:result} = infer ${2:small} {",
+      "\tinput: ${3:input}",
+      "\tinstruction: \"$4\"",
+      "\toutput: ${5:Schema}",
+      "\ttemperature: 0.0",
+      "\tfallback: ${6:large}",
+      "\tmin_confidence: 0.9",
+      "}"
+    ],
+    "description": "Infer with cascade fallback routing"
+  }
+}

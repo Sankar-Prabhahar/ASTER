@@ -129,6 +129,12 @@ fn jit_requires_two_traces() {
             cache_hit: false,
             input_value: None,
             output_value: None,
+            model_id: None,
+            prompt_version: None,
+            schema_version: None,
+            schema_valid: None,
+            semantic_verified: None,
+            confirmed: None,
         }],
         result_hash: "x".into(),
     };
@@ -166,6 +172,133 @@ workflow classify_ticket(email: Text) -> Ticket {
         &cfg,
     );
     assert!(r.is_err(), "expected verify failure");
+}
+
+#[test]
+fn learn_rules_requires_verified_traces() {
+    use aster_lib::jit::{learn_rules, wilson_lower};
+    use aster_lib::trace::{NodeTrace, RunTrace};
+    assert!(wilson_lower(0, 10) == 0.0);
+    assert!(wilson_lower(19, 20) > 0.7 && wilson_lower(19, 20) < 1.0);
+    assert!(wilson_lower(5, 10) < 0.5);
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+enum Category { billing technical account general }
+schema Ticket { category: Category priority: Int[1, 5] summary: Text }
+workflow classify_ticket(email: Text) -> Ticket {
+    let ticket = infer local { input: email instruction: "Classify." output: Ticket temperature: 0.0 }
+    verify ticket { assert ticket.priority >= 1 }
+    return ticket
+}
+"#;
+    let p = parse(src).unwrap();
+    let w = p.workflow(None).unwrap().clone();
+    // 12/class synthetic verified examples with strong keyword support.
+    let class_texts: Vec<(&str, i64, Vec<&str>)> = vec![
+        (
+            "billing",
+            3,
+            vec!["invoice", "charged", "payment", "refund", "billing"],
+        ),
+        (
+            "technical",
+            4,
+            vec!["crashes", "error", "bug", "app", "freezes"],
+        ),
+        (
+            "account",
+            3,
+            vec!["password", "account", "login", "locked", "access"],
+        ),
+        (
+            "general",
+            1,
+            vec!["question", "visit", "office", "hours", "thanks"],
+        ),
+    ];
+    let mut samples: Vec<(String, &str, i64)> = Vec::new();
+    for (cat, pri, kws) in &class_texts {
+        for i in 0..20 {
+            let fw = kws[i % kws.len()];
+            let sw = kws[(i + 2) % kws.len()];
+            samples.push((
+                format!("case{i} {} and {} reported here", fw, sw),
+                cat,
+                *pri,
+            ));
+        }
+    }
+    let samples: Vec<(String, &str, i64)> = samples;
+    let mk = |confirmed: Option<bool>| -> Vec<RunTrace> {
+        samples
+            .iter()
+            .enumerate()
+            .map(|(i, (text, cat, pri))| RunTrace {
+                run_id: format!("r{i}"),
+                workflow: "classify_ticket".into(),
+                workflow_version: "0.4.0".into(),
+                started_at: "unix:1".into(),
+                duration_ms: 1.0,
+                success: true,
+                model_calls: 1,
+                prompt_tokens: None,
+                completion_tokens: None,
+                fallback: false,
+                fallback_reason: None,
+                nodes: vec![NodeTrace {
+                    node_id: 1,
+                    kind: "Infer".into(),
+                    label: "infer ticket output=Ticket".into(),
+                    var: Some("ticket".into()),
+                    input_hash: "a".into(),
+                    output_hash: "b".into(),
+                    duration_ms: 1.0,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    cache_status: "executed".into(),
+                    error: None,
+                    output_type: "Json".into(),
+                    prompt_ms: 0.0,
+                    schema_ms: 0.0,
+                    ttft_ms: 0.0,
+                    gen_ms: 0.0,
+                    validation_ms: 0.0,
+                    repair_attempts: 0,
+                    escalations: 0,
+                    cache_hit: false,
+                    input_value: Some(serde_json::json!(text)),
+                    output_value: Some(
+                        serde_json::json!({"category": cat, "priority": pri, "summary": "x"}),
+                    ),
+                    model_id: Some("test-model".into()),
+                    prompt_version: Some("pv1".into()),
+                    schema_version: Some("sv1".into()),
+                    schema_valid: Some(true),
+                    semantic_verified: confirmed,
+                    confirmed,
+                }],
+                result_hash: "x".into(),
+            })
+            .collect()
+    };
+    // Unconfirmed traces must be refused.
+    let unconf = mk(None);
+    let err = learn_rules(&p, &w, &unconf).unwrap_err();
+    assert!(
+        err.contains("VERIFIED"),
+        "expected verified-only refusal, got: {}",
+        err
+    );
+    // Confirmed traces compile.
+    let conf = mk(Some(true));
+    let rules = learn_rules(&p, &w, &conf).expect("verified traces should compile");
+    assert_eq!(rules["verified_only"], serde_json::json!(true));
+    assert_eq!(rules["trained_on"], serde_json::json!(80));
+    assert!(rules["keywords"]["billing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k == "invoice"));
 }
 
 #[test]

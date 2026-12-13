@@ -40,6 +40,21 @@ pub struct NodeTrace {
     pub input_value: Option<serde_json::Value>,
     #[serde(default)]
     pub output_value: Option<serde_json::Value>,
+    /// Verification provenance (always recorded, no content needed):
+    /// schema validity is NOT semantic correctness — `confirmed` requires both
+    /// schema validation and successful independent `verify` assertions.
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub prompt_version: Option<String>,
+    #[serde(default)]
+    pub schema_version: Option<String>,
+    #[serde(default)]
+    pub schema_valid: Option<bool>,
+    #[serde(default)]
+    pub semantic_verified: Option<bool>,
+    #[serde(default)]
+    pub confirmed: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunTrace {

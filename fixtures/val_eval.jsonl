@@ -1,0 +1,148 @@
+{"input": {"email": "The verification email for my new account never came."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, Since the update the app will not start, it just shows a black screen. Thanks!"}, "expected": {"category": "technical"}}
+{"input": {"email": "Can you explain this $19 fee on my statement? Thank you."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hey there, The invoice for March is missing and I need it resent"}, "expected": {"category": "billing"}}
+{"input": {"email": "Good morning, I am locked out of my account after travelling abroad! Please help ASAP."}, "expected": {"category": "account"}}
+{"input": {"email": "Hello, Question about your company, where are you located?!"}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, Do you have any job openings in the support team? Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, The sign-in button does nothing on my account page. Thanks!"}, "expected": {"category": "account"}}
+{"input": {"email": "Hello, The app freezes and shows error E-214 when saving. Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Please unlock my account, I entered the wrong password 4 times Thanks!"}, "expected": {"category": "account"}}
+{"input": {"email": "Hello, Why is there an unexpected charge of $29 on my card? Thank you."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hey there, The page loads blank in my browser, error E-214 in console"}, "expected": {"category": "technical"}}
+{"input": {"email": "Hello, I get error 404 every time I try to upload a file! Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Dear support, Do you ship internationally to my country?. This is urgent."}, "expected": {"category": "general"}}
+{"input": {"email": "Please reset my account password, the link expired Thanks!"}, "expected": {"category": "account"}}
+{"input": {"email": "Hi, Feedback: the new website layout looks great Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, Just checking, is everything working normally today?. This is urgent."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, Since the update the app will not start, it just shows a black screen Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hello, Someone else seems to have access to my account, help. Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Hey there, I have a suggestion for a new feature, who do I tell?. Please help ASAP."}, "expected": {"category": "general"}}
+{"input": {"email": "Hello, Do you ship internationally to my country? This is urgent."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi team, The invoice for March is missing and I need it resent! Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Good morning, I never authorized the $199 charge on my account. Regards."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hello, The renewal price jumped to $9 without notice! Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Dear support, I cannot access my account from the new device I bought!"}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, The mobile app closes immediately after launch with error 0x3F! Thank you."}, "expected": {"category": "technical"}}
+{"input": {"email": "Please adjust my bill, the amount $99 is incorrect! Thank you."}, "expected": {"category": "billing"}}
+{"input": {"email": "Good morning, The renewal price jumped to $19 without notice! Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hey there, The search crashes the app with error 0x3F."}, "expected": {"category": "technical"}}
+{"input": {"email": "Good morning, Compliment to your colleague who helped me yesterday. Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi team, I get error 500 every time I try to upload a file! Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, My account was disabled and I need access restored. This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Dear support, I changed my email but cannot verify the new account. Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, Do you ship internationally to my country?!"}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, The renewal price jumped to $99 without notice Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Do you offer a discount for students?! Please help ASAP."}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, My credit card was charged $29 twice in one day! Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Good morning, Can I visit your office to see the product demo?!"}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, I am locked out of my account after travelling abroad! Thanks!"}, "expected": {"category": "account"}}
+{"input": {"email": "Hi, Forgot my password and cannot access my account. This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Hello, My credit card was charged $99 twice in one day Thank you."}, "expected": {"category": "billing"}}
+{"input": {"email": "Good morning, The sign-in button does nothing on my account page Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Hi, Compliment to your colleague who helped me yesterday. Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Dear support, Can I change my delivery address for future orders?!"}, "expected": {"category": "general"}}
+{"input": {"email": "Dear support, The sign-in button does nothing on my account page"}, "expected": {"category": "account"}}
+{"input": {"email": "Hi, The export button throws a bug error every time I click it Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, Video playback is broken, it buffers forever and then errors out! Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Dear support, I paid $149 but the receipt says $79!"}, "expected": {"category": "billing"}}
+{"input": {"email": "You billed me after I cancelled my subscription. This is urgent."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hello, I never authorized the $9 charge on my account. Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hello, Do you have any job openings in the support team?! Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, The mobile app closes immediately after launch with error 0x3F Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, Just checking, is everything working normally today?."}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, Is there a mobile app planned for next year? Regards."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, The sync feature stopped working and throws an exception. Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Good morning, The login page rejects my correct password every time Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, The login page rejects my correct password every time"}, "expected": {"category": "account"}}
+{"input": {"email": "Notifications stopped arriving after the last update, bug?! Thank you."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, Notifications stopped arriving after the last update, bug? Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Good morning, The bill shows $99 but my plan costs $79 This is urgent."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hey there, Can I visit your office to see the product demo? Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "Refund my $29 payment, the service was never activated This is urgent."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi, The password reset email does not arrive at my inbox Thanks!"}, "expected": {"category": "account"}}
+{"input": {"email": "Dear support, What payment methods do you accept? Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, I changed my email but cannot verify the new account! This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Hello, The verification email for my new account never came! This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Hi team, I cannot sign in with my email, it says account not found. Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Hey there, Uploading a large file causes error 0x3F and loses my work! Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, I was charged twice for my subscription this month Regards."}, "expected": {"category": "billing"}}
+{"input": {"email": "Dear support, Someone else seems to have access to my account, help. Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Hey there, What payment methods do you accept?. Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Hello, The payment failed but I was still charged $199! Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Uploading a large file causes error ERR_9 and loses my work! Thanks!"}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, The website times out and displays error ERR_9! Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, I cannot sign in with my email, it says account not found! This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Dear support, The renewal price jumped to $29 without notice! Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hello, The sync feature stopped working and throws an exception! Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, The verification email for my new account never came Thanks!"}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, I need a copy of my invoice for $49 for tax purposes"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi, The website times out and displays error E-214 Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, My account was disabled and I need access restored."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, Please reset my account password, the link expired This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Hi team, Do you offer a discount for students?!"}, "expected": {"category": "general"}}
+{"input": {"email": "Hi team, Please reset my account password, the link expired! This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Dear support, Video playback is broken, it buffers forever and then errors out Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hello, Do you have any job openings in the support team?"}, "expected": {"category": "general"}}
+{"input": {"email": "The installer fails halfway with error ERR_9!"}, "expected": {"category": "technical"}}
+{"input": {"email": "Hello, What are your opening hours on weekends? Please help ASAP."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi team, The installer fails halfway with error 404! Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi team, What payment methods do you accept?. Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "My invoice total looks wrong, it is higher than usual. This is urgent."}, "expected": {"category": "billing"}}
+{"input": {"email": "Feedback: the new website layout looks great! Regards."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, I need a copy of my invoice for $149 for tax purposes. Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Dear support, Uploading a large file causes error E-214 and loses my work!"}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi team, I need a copy of my invoice for $99 for tax purposes Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hello, Do you offer a discount for students?! Please help ASAP."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, Notifications stopped arriving after the last update, bug?! Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Why is there an unexpected charge of $49 on my card?! Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Dear support, The invoice for March is missing and I need it resent"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi team, Clicking the save button does nothing, seems like a bug! Thanks!"}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, Forgot my password and cannot access my account! Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Hello, Compliment to your colleague who helped me yesterday! Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "Dear support, The search crashes the app with error 0x3F. Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "The renewal price jumped to $9 without notice Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Dear support, Just wanted to say thanks, the team was very helpful. Regards."}, "expected": {"category": "general"}}
+{"input": {"email": "Dear support, I changed my email but cannot verify the new account Please help ASAP."}, "expected": {"category": "account"}}
+{"input": {"email": "Just checking, is everything working normally today?."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi team, Please reset my account password, the link expired Thank you."}, "expected": {"category": "account"}}
+{"input": {"email": "Just wanted to say thanks, the team was very helpful Regards."}, "expected": {"category": "general"}}
+{"input": {"email": "Hey there, The renewal price jumped to $19 without notice Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hello, My credit card was charged $49 twice in one day!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi team, Refund my $149 payment, the service was never activated. Please help ASAP."}, "expected": {"category": "billing"}}
+{"input": {"email": "Refund my $199 payment, the service was never activated! This is urgent."}, "expected": {"category": "billing"}}
+{"input": {"email": "Good morning, My invoice total looks wrong, it is higher than usual Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi team, The page loads blank in my browser, error ERR_9 in console. This is urgent."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, Can you explain this $19 fee on my statement?! This is urgent."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hey there, The payment failed but I was still charged $9."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi, Two-factor codes never arrive so I cannot log in! This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, Can I upgrade to a bigger plan later if needed?! Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Dear support, The payment failed but I was still charged $99 Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi team, The sign-in button does nothing on my account page! Thank you."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, The login page rejects my correct password every time! Please help ASAP."}, "expected": {"category": "account"}}
+{"input": {"email": "Hi, Can you send me your product brochure?! This is urgent."}, "expected": {"category": "general"}}
+{"input": {"email": "Hello, Video playback is broken, it buffers forever and then errors out!"}, "expected": {"category": "technical"}}
+{"input": {"email": "Dear support, Clicking the save button does nothing, seems like a bug Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Dear support, I cannot login, the password reset link never arrives! Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Dear support, I have a suggestion for a new feature, who do I tell? Regards."}, "expected": {"category": "general"}}
+{"input": {"email": "Notifications stopped arriving after the last update, bug?. Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, The mobile app closes immediately after launch with error ERR_9. Thank you."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, The sync feature stopped working and throws an exception!"}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi team, I cannot login, the password reset link never arrives! This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Hey there, Can you explain this $199 fee on my statement? Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi team, The export button throws a bug error every time I click it. Thank you."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, I am locked out of my account after travelling abroad. Thank you."}, "expected": {"category": "account"}}
+{"input": {"email": "Hello, Just wanted to say thanks, the team was very helpful Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "Question about your company, where are you located? Please help ASAP."}, "expected": {"category": "general"}}
+{"input": {"email": "Hey there, I changed my email but cannot verify the new account Please help ASAP."}, "expected": {"category": "account"}}
+{"input": {"email": "Hi team, Do you have any job openings in the support team? Regards."}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, The renewal price jumped to $49 without notice. Regards."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hi team, The export button throws a bug error every time I click it Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Please unlock my account, I entered the wrong password 4 times."}, "expected": {"category": "account"}}
+{"input": {"email": "Hey there, The website times out and displays error ERR_9 Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Good morning, The bill shows $199 but my plan costs $25."}, "expected": {"category": "billing"}}
+{"input": {"email": "Good morning, The app crashes with error 500 whenever I open settings. Thank you."}, "expected": {"category": "technical"}}
+{"input": {"email": "Can I change my delivery address for future orders?. This is urgent."}, "expected": {"category": "general"}}
+{"input": {"email": "Someone else seems to have access to my account, help Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, Can I visit your office to see the product demo?. Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "Good morning, Clicking the save button does nothing, seems like a bug Please help ASAP."}, "expected": {"category": "technical"}}

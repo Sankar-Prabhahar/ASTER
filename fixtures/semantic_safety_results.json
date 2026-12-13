@@ -1,0 +1,80 @@
+{
+  "semantic_hits": 0,
+  "false_hits": 0,
+  "correct": 4,
+  "total": 8,
+  "rows": [
+    {
+      "kind": "conflicting-intent",
+      "prime": "cannot login password reset fails",
+      "probe": "password requirements policy question",
+      "want": "general",
+      "hit": false,
+      "correct": false,
+      "got": "account"
+    },
+    {
+      "kind": "near-identical-same-intent",
+      "prime": "my invoice charge is wrong billing",
+      "probe": "invoice copy request for taxes",
+      "want": "billing",
+      "hit": false,
+      "correct": true,
+      "got": "billing"
+    },
+    {
+      "kind": "near-identical-same-intent",
+      "prime": "app crashes error on startup",
+      "probe": "app startup crash screenshot attached",
+      "want": "technical",
+      "hit": false,
+      "correct": true,
+      "got": "technical"
+    },
+    {
+      "kind": "conflicting-intent",
+      "prime": "refund duplicate payment card",
+      "probe": "refund policy how long question",
+      "want": "general",
+      "hit": false,
+      "correct": false,
+      "got": "billing"
+    },
+    {
+      "kind": "conflicting-intent",
+      "prime": "account locked cannot sign in",
+      "probe": "sign in page button broken error",
+      "want": "technical",
+      "hit": false,
+      "correct": false,
+      "got": "account"
+    },
+    {
+      "kind": "conflicting-intent",
+      "prime": "charged twice subscription invoice",
+      "probe": "subscription plans pricing question",
+      "want": "general",
+      "hit": false,
+      "correct": true,
+      "got": "general"
+    },
+    {
+      "kind": "conflicting-intent",
+      "prime": "forgot password access account",
+      "probe": "password manager recommendation question",
+      "want": "general",
+      "hit": false,
+      "correct": false,
+      "got": "account"
+    },
+    {
+      "kind": "conflicting-intent",
+      "prime": "export button bug error throws",
+      "probe": "export feature request suggestion",
+      "want": "general",
+      "hit": false,
+      "correct": true,
+      "got": "general"
+    }
+  ]
+}

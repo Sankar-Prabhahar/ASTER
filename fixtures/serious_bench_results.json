@@ -1,0 +1,74 @@
+{
+  "preset_margin": 0.05,
+  "optimize_ms": 822,
+  "graph_kinds": [
+    "Input",
+    "Compute",
+    "LearnedInfer",
+    "Verify",
+    "Return"
+  ],
+  "arms": {
+    "RAW_PLAIN": {
+      "n": 152,
+      "valid": 138,
+      "correct": 83,
+      "correct_pct": 54.6,
+      "errors": 0,
+      "model_calls": 152,
+      "prompt_tokens": 21936,
+      "completion_tokens": 2091,
+      "avg_ms": 1041,
+      "median_ms": 1005,
+      "p95_ms": 1565,
+      "deterministic_coverage": 0,
+      "false_deterministic": 0
+    },
+    "RAW_GRAMMAR": {
+      "n": 152,
+      "valid": 152,
+      "correct": 91,
+      "correct_pct": 59.9,
+      "errors": 0,
+      "model_calls": 152,
+      "prompt_tokens": 21936,
+      "completion_tokens": 2218,
+      "avg_ms": 1279,
+      "median_ms": 1025,
+      "p95_ms": 1513,
+      "deterministic_coverage": 0,
+      "false_deterministic": 0
+    },
+    "ASTER_JIT_OFF": {
+      "n": 152,
+      "valid": 152,
+      "correct": 91,
+      "correct_pct": 59.9,
+      "errors": 0,
+      "model_calls": 152,
+      "prompt_tokens": 21936,
+      "completion_tokens": 2219,
+      "avg_ms": 1178,
+      "median_ms": 1094,
+      "p95_ms": 1644,
+      "deterministic_coverage": 0,
+      "false_deterministic": 0
+    },
+    "ASTER_JIT_ON": {
+      "n": 152,
+      "valid": 152,
+      "correct": 92,
+      "correct_pct": 60.5,
+      "errors": 0,
+      "model_calls": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "avg_ms": 770,
+      "median_ms": 962,
+      "p95_ms": 1469,
+      "deterministic_coverage": 55,
+      "false_deterministic": 6
+    }
+  },
+  "verdict_vs_preset_margin": "PASS: JIT-on 60.5% vs JIT-off 59.9% (loss -0.6pts vs preset 5pts)"
+}

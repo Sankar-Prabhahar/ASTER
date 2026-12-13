@@ -176,6 +176,48 @@ capabilities. Streaming remains TTFT-measured, not token-streamed to callers.
 (crash between action and level-end no longer risks duplication on resume; tool ids
 are additionally idempotency-derived).
 
+## Verified selective JIT + serious benchmark (v0.5.0, `scripts/serious_bench.py`)
+
+Traces now record model/prompt/schema versions, schema-validity, semantic verification
+(passed `verify` asserts), and `confirmed = schema-valid ∧ verified`. The learner compiles
+**only from confirmed traces** with: ≥20 verified examples (≥5/class), per-token precision
+≥0.85 with Wilson CI lower ≥0.6, contradiction bans, classifier reliability gate
+(Wilson CI ≥0.8), input-domain guards, and model/prompt/schema version pinning
+(any drift → live-inference fallback at runtime). `aster optimize` additionally applies a
+**pre-set accuracy-loss margin** (default 5 pts, `ASTER_JIT_ACCURACY_MARGIN`, overridable):
+if specialized correctness on held-out eval falls beyond the margin vs baseline, compilation
+is rejected and rules reverted.
+
+Serious benchmark: 600-example stratified set (train 300 / val 150 / test 152; rules learned
+from train only, test untouched by learning). **Margin pre-declared in the script header
+(5 pts) before any results.** Test-set arms (llama-server, identical prompts, interleaved):
+
+| Arm | Correct | Valid | Avg ms | Median ms | Model calls* |
+|---|---|---|---|---|---|
+| RAW plain | 83/152 (54.6%) | 138 | 1041 | 1005 | 152 |
+| RAW grammar | 91/152 (59.9%) | 152 | 1279 | 1025 | 152 |
+| ASTER JIT off | 91/152 (59.9%) | 152 | 1178 | 1094 | 152 |
+| ASTER JIT on | **92/152 (60.5%)** | 152 | **770** | 962 | 97 (55 deterministic) |
+
+Verdict vs pre-set margin: **PASS** (loss −0.6 pts, i.e. a small gain, within the 5-pt budget).
+Deterministic coverage 55/152 (36%), false-deterministic rate 6/55 (10.9%).
+*JIT-on model-call counting in traces excludes LearnedInfer fallbacks (known artifact);
+true count = 152 − 55 = 97. Note coverage is lower than the loose v0.3 learner (80%)
+because verified-only + CI gates are stricter — selectivity working as intended.
+Raw: `fixtures/serious_bench_results.json`.
+
+## Semantic-cache safety / crash consistency / scheduler (v0.5.0 evals)
+
+- **Semantic safety** (`scripts/semantic_safety_eval.py`, threshold 0.5): conflicting-intent
+  and near-identical probes produced **0 semantic hits and 0 false hits** — hard paraphrases
+  fall through to execution. Lexical cache is conservative by construction.
+- **Crash injection** (`scripts/crash_eval.py`): process killed after the `act` checkpoint
+  (audit 19→20); resume added **0 duplicate actions** (20→20), completed successfully.
+- **Scheduler** (`scripts/scheduler_bench.py`, concurrency 1/2/4/8 on 4-slot llama-server):
+  no monotonic scaling on this CPU-bound setup (trial speedups conc4-vs-conc1: 0.80× cold,
+  1.48× warm; conc8 erratic). The adaptive governor is daemon-lifetime and cannot be
+  measured by cold subprocess trials — its effect requires sustained daemon load (future work).
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +
