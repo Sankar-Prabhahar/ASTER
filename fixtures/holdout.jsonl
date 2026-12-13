@@ -1,0 +1,3 @@
+{"input": {"email": "I cannot login, password reset fails"}, "expected": {"category": "account"}}
+{"input": {"email": "The app crashes with an error on startup"}, "expected": {"category": "technical"}}
+{"input": {"email": "Question about my invoice charge"}, "expected": {"category": "billing"}}

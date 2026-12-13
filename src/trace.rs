@@ -1,0 +1,172 @@
+use anyhow::Result;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeTrace {
+    pub node_id: usize,
+    pub kind: String,
+    pub label: String,
+    pub var: Option<String>,
+    pub input_hash: String,
+    pub output_hash: String,
+    pub duration_ms: f64,
+    pub prompt_tokens: Option<i64>,
+    pub completion_tokens: Option<i64>,
+    pub cache_status: String,
+    pub error: Option<String>,
+    pub output_type: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunTrace {
+    pub run_id: String,
+    pub workflow: String,
+    pub workflow_version: String,
+    pub started_at: String,
+    pub duration_ms: f64,
+    pub success: bool,
+    pub model_calls: i64,
+    pub prompt_tokens: Option<i64>,
+    pub completion_tokens: Option<i64>,
+    pub fallback: bool,
+    pub fallback_reason: Option<String>,
+    pub nodes: Vec<NodeTrace>,
+    pub result_hash: String,
+}
+impl RunTrace {
+    pub fn to_json_pretty(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+}
+
+pub fn hash_value(v: &serde_json::Value) -> String {
+    let canon = serde_json::to_string(v).unwrap_or_default();
+    let mut h = Sha256::new();
+    h.update(canon.as_bytes());
+    hex::encode(h.finalize())
+}
+pub fn now_iso() -> String {
+    // simple UTC-ish timestamp without chrono dependency: days since epoch from SystemTime
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("unix:{}", secs)
+}
+pub fn new_run_id() -> String {
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("run-{}-{}", n, std::process::id())
+}
+
+pub struct TraceStore {
+    pub db_path: PathBuf,
+}
+impl TraceStore {
+    pub fn open(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let db_path = dir.join("traces.db");
+        let conn = Connection::open(&db_path)?;
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, workflow TEXT, started_at TEXT, duration_ms REAL, success INTEGER, model_calls INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, fallback INTEGER, fallback_reason TEXT, trace_json TEXT);")?;
+        Ok(Self { db_path })
+    }
+    pub fn in_memory() -> Result<Self> {
+        let dir = std::env::temp_dir().join("aster-traces-mem");
+        std::fs::create_dir_all(&dir)?;
+        Self::open(&dir)
+    }
+    pub fn record(&self, t: &RunTrace) -> Result<()> {
+        let conn = Connection::open(&self.db_path)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO runs VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![
+                t.run_id,
+                t.workflow,
+                t.started_at,
+                t.duration_ms,
+                if t.success { 1 } else { 0 },
+                t.model_calls,
+                t.prompt_tokens,
+                t.completion_tokens,
+                if t.fallback { 1 } else { 0 },
+                t.fallback_reason,
+                serde_json::to_string(t)?
+            ],
+        )?;
+        Ok(())
+    }
+    pub fn list(&self, limit: usize) -> Result<Vec<RunTrace>> {
+        let conn = Connection::open(&self.db_path)?;
+        let mut stmt =
+            conn.prepare("SELECT trace_json FROM runs ORDER BY started_at DESC LIMIT ?1")?;
+        let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            let s = r?;
+            if let Ok(t) = serde_json::from_str::<RunTrace>(&s) {
+                out.push(t);
+            }
+        }
+        Ok(out)
+    }
+    pub fn get(&self, run_id: &str) -> Result<Option<RunTrace>> {
+        let conn = Connection::open(&self.db_path)?;
+        let mut stmt = conn.prepare("SELECT trace_json FROM runs WHERE run_id=?1")?;
+        let mut rows = stmt.query(params![run_id])?;
+        if let Some(row) = rows.next()? {
+            let s: String = row.get(0)?;
+            Ok(serde_json::from_str(&s).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    pub fn for_workflow(&self, workflow: &str) -> Result<Vec<RunTrace>> {
+        self.list(10000)
+            .map(|v| v.into_iter().filter(|t| t.workflow == workflow).collect())
+    }
+    /// Export traces as JSONL to dir (for `aster optimize --traces`).
+    pub fn export_jsonl(&self, dir: &Path) -> Result<usize> {
+        std::fs::create_dir_all(dir)?;
+        let runs = self.list(10000)?;
+        let path = dir.join("traces.jsonl");
+        let mut s = String::new();
+        for r in &runs {
+            s.push_str(&serde_json::to_string(r)?);
+            s.push('\n');
+        }
+        std::fs::write(&path, s)?;
+        Ok(runs.len())
+    }
+    pub fn db_file(&self) -> String {
+        self.db_path.display().to_string()
+    }
+}
+
+pub fn load_traces_from_dir(dir: &Path) -> Vec<RunTrace> {
+    let mut out = Vec::new();
+    if let Ok(store) = TraceStore::open(dir) {
+        if let Ok(v) = store.list(10000) {
+            out.extend(v);
+        }
+    }
+    // also JSONL files
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.extension().map(|x| x == "jsonl").unwrap_or(false) {
+                if let Ok(txt) = std::fs::read_to_string(&p) {
+                    for line in txt.lines() {
+                        if let Ok(t) = serde_json::from_str::<RunTrace>(line) {
+                            out.push(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}

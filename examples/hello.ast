@@ -1,0 +1,32 @@
+provider local = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+schema Greeting {
+    message: Text
+    length: Int
+}
+
+workflow greet(name: Text) -> Greeting {
+    budget {
+        max_output_tokens: 256
+        timeout: 20s
+    }
+
+    let normalized = compute trim(name)
+
+    let result = infer local {
+        input: normalized
+        instruction: "Produce a greeting."
+        output: Greeting
+        temperature: 0.0
+    }
+
+    verify result {
+        assert result.length >= 1
+    }
+
+    return result
+}

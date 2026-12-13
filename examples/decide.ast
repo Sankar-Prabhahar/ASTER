@@ -1,0 +1,21 @@
+provider local = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+workflow route(text: Text) -> Text {
+    budget {
+        max_output_tokens: 256
+        timeout: 20s
+    }
+
+    let normalized = compute trim(text)
+
+    let choice = decide local {
+        input: normalized
+        choices: ["technical", "billing", "account"]
+    }
+
+    return choice
+}

@@ -1,0 +1,42 @@
+provider local = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+schema Analysis {
+    summary: Text
+    findings: List<Text>
+    confidence: Float[0.0, 1.0]
+}
+
+workflow analyze(input: Text) -> Analysis {
+    budget {
+        max_input_tokens: 4000
+        max_output_tokens: 1000
+        timeout: 30s
+        max_concurrency: 2
+    }
+
+    parallel {
+        let a = infer local {
+            input: input
+            instruction: "Analyze the supplied information."
+            output: Analysis
+            temperature: 0.0
+        }
+        let b = infer local {
+            input: input
+            instruction: "Analyze findings again."
+            output: Analysis
+            temperature: 0.0
+        }
+    }
+
+    verify a {
+        assert a.confidence >= 0.0
+        assert a.confidence <= 1.0
+    }
+
+    return a
+}

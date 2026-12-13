@@ -1,0 +1,45 @@
+provider local = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+enum Category {
+    billing
+    technical
+    account
+    general
+}
+
+schema Ticket {
+    category: Category
+    priority: Int[1, 5]
+    summary: Text
+}
+
+workflow file_ticket(email: Text) -> Json {
+    budget {
+        max_output_tokens: 512
+        timeout: 20s
+    }
+
+    let ticket = infer local {
+        input: email
+        instruction: "Classify this support email."
+        output: Ticket
+        temperature: 0.0
+    }
+
+    verify ticket {
+        assert ticket.priority >= 1
+        assert ticket.priority <= 5
+    }
+
+    let created = act support.create_ticket {
+        input: ticket
+        approval: required
+        idempotency_key: email
+    }
+
+    return created
+}
