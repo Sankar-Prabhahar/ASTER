@@ -1,0 +1,182 @@
+{
+  "models": {
+    "billing": "large",
+    "technical": "large",
+    "account": "large",
+    "general": "large"
+  },
+  "stats": {
+    "small_smol_360m": {
+      "billing": {
+        "n": 38,
+        "correct": 8,
+        "acc_pct": 21.1,
+        "avg_ms": 880
+      },
+      "technical": {
+        "n": 37,
+        "correct": 34,
+        "acc_pct": 91.9,
+        "avg_ms": 982
+      },
+      "account": {
+        "n": 38,
+        "correct": 0,
+        "acc_pct": 0.0,
+        "avg_ms": 850
+      },
+      "general": {
+        "n": 37,
+        "correct": 0,
+        "acc_pct": 0.0,
+        "avg_ms": 1114
+      }
+    },
+    "large_qwen_05b": {
+      "billing": {
+        "n": 38,
+        "correct": 26,
+        "acc_pct": 68.4,
+        "avg_ms": 681
+      },
+      "technical": {
+        "n": 37,
+        "correct": 37,
+        "acc_pct": 100.0,
+        "avg_ms": 699
+      },
+      "account": {
+        "n": 38,
+        "correct": 24,
+        "acc_pct": 63.2,
+        "avg_ms": 700
+      },
+      "general": {
+        "n": 37,
+        "correct": 6,
+        "acc_pct": 16.2,
+        "avg_ms": 1053
+      }
+    }
+  },
+  "keywords": {
+    "billing": [
+      "199",
+      "adjust",
+      "amount",
+      "bill",
+      "card",
+      "charge",
+      "charged",
+      "duplicate",
+      "failed",
+      "incorrect",
+      "invoice",
+      "march",
+      "missing",
+      "month",
+      "payment",
+      "refund",
+      "resent",
+      "still",
+      "subscription",
+      "twice",
+      "unexpected",
+      "why"
+    ],
+    "technical": [
+      "0x3f",
+      "214",
+      "404",
+      "app",
+      "black",
+      "blank",
+      "broken",
+      "browser",
+      "buffers",
+      "closes",
+      "console",
+      "crashes",
+      "err",
+      "error",
+      "errors",
+      "file",
+      "forever",
+      "get",
+      "immediately",
+      "launch",
+      "loads",
+      "open",
+      "playback",
+      "screen",
+      "search",
+      "settings",
+      "since",
+      "start",
+      "then",
+      "try",
+      "update",
+      "upload",
+      "video",
+      "whenever",
+      "will",
+      "with"
+    ],
+    "account": [
+      "access",
+      "account",
+      "arrive",
+      "arrives",
+      "attempts",
+      "came",
+      "cannot",
+      "changed",
+      "codes",
+      "disabled",
+      "does",
+      "email",
+      "factor",
+      "link",
+      "locked",
+      "log",
+      "login",
+      "many",
+      "never",
+      "nothing",
+      "password",
+      "reset",
+      "restored",
+      "sign",
+      "too",
+      "two",
+      "verification",
+      "verify"
+    ],
+    "general": [
+      "address",
+      "any",
+      "can",
+      "change",
+      "checking",
+      "delivery",
+      "demo",
+      "everything",
+      "future",
+      "have",
+      "job",
+      "next",
+      "normally",
+      "office",
+      "openings",
+      "orders",
+      "planned",
+      "product",
+      "see",
+      "today",
+      "visit",
+      "working",
+      "year",
+      "your"
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{"input": {"email": "Dear support, I get error E-214 every time I try to upload a file."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, The app crashes with error 404 whenever I open settings."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi team, The login page rejects my correct password every time This is urgent."}, "expected": {"category": "account"}}
+{"input": {"email": "Hey there, Can I visit your office to see the product demo?! Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "Dear support, The search crashes the app with error 500 Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi team, I get error 404 every time I try to upload a file."}, "expected": {"category": "technical"}}
+{"input": {"email": "The page loads blank in my browser, error 500 in console! Thank you."}, "expected": {"category": "technical"}}
+{"input": {"email": "Dear support, I cannot sign in with my email, it says account not found Thank you."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, I get error E-214 every time I try to upload a file. Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hello, I need a copy of my invoice for $29 for tax purposes"}, "expected": {"category": "billing"}}
+{"input": {"email": "Hey there, The sign-in button does nothing on my account page Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Dear support, The page loads blank in my browser, error ERR_9 in console! This is urgent."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, The verification email for my new account never came Thank you."}, "expected": {"category": "account"}}
+{"input": {"email": "Hi team, Just checking, is everything working normally today?."}, "expected": {"category": "general"}}
+{"input": {"email": "Hey there, Can I visit your office to see the product demo? Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Hey there, The website times out and displays error E-214 This is urgent."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hey there, The login page rejects my correct password every time Regards."}, "expected": {"category": "account"}}
+{"input": {"email": "Good morning, The payment failed but I was still charged $9. Regards."}, "expected": {"category": "billing"}}
+{"input": {"email": "Dear support, Since the update the app will not start, it just shows a black screen. Regards."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, Why is there an unexpected charge of $199 on my card?! Thank you."}, "expected": {"category": "billing"}}
+{"input": {"email": "Hello, What payment methods do you accept?! Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, I cannot login, the password reset link never arrives!"}, "expected": {"category": "account"}}
+{"input": {"email": "The password reset email does not arrive at my inbox Thanks!"}, "expected": {"category": "account"}}
+{"input": {"email": "Hey there, I cannot login, the password reset link never arrives! Please help ASAP."}, "expected": {"category": "account"}}
+{"input": {"email": "Hi team, Can I upgrade to a bigger plan later if needed?. Thank you."}, "expected": {"category": "general"}}
+{"input": {"email": "Hi team, The mobile app closes immediately after launch with error E-214 Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Hi, I have a suggestion for a new feature, who do I tell? Thanks!"}, "expected": {"category": "general"}}
+{"input": {"email": "Hi, The renewal price jumped to $99 without notice Thanks!"}, "expected": {"category": "billing"}}
+{"input": {"email": "Since the update the app will not start, it just shows a black screen! Please help ASAP."}, "expected": {"category": "technical"}}
+{"input": {"email": "Dear support, I changed my email but cannot verify the new account! Regards."}, "expected": {"category": "account"}}

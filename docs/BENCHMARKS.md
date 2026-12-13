@@ -144,6 +144,38 @@ variant **tied** the baseline on untouched holdout. Selection overfit; current
 instruction kept. Lesson recorded: optimize prompts offline, confirm on holdout,
 ship the baseline unless the win generalizes. Raw: `fixtures/prompt_opt_results.json`.
 
+## Trace compilation, routing v2, intelligent caching (v0.4.0)
+
+**Trace compilation** (`scripts/trace_compile_eval.py`): 60 content-recorded training
+traces → learned keyword rules replace the ticket Infer node with a deterministic
+`LearnedInfer` (provider fallback when rules don't confidently apply). Holdout (30):
+baseline 20/30 correct, median 594 ms · compiled **17/30 correct, median 51 ms**,
+24/30 solved with **no model call**, 6/30 fell back to inference. Trade-off quantified:
+−10 pts accuracy for ~12× median latency on this task/model. Rules mimic the teacher
+model's outputs (incl. its errors) — compilation preserves behavior, it doesn't improve judgment.
+
+**Adaptive routing** (`scripts/router_eval.py`, learned policy in `fixtures/route_policy.json`):
+SmolLM2-360M vs Qwen2.5-0.5B per category — billing 21% vs 68%, technical 92% vs 100%,
+account 0% vs 63%, general 0% vs 16%; the small model was also *slower* per call
+(880–1114 ms vs 681–1053 ms). Learned policy: **large model everywhere** for this pair;
+routing to small would lose accuracy and gain nothing. Runtime escalation hardened with
+degenerate-output detection (placeholder junk like `"string"` at confidence 1.0 now
+escalates instead of being accepted — the SmolLM2 failure mode measured earlier).
+
+**Caching tiers** (`scripts/semantic_eval.py`, daemon): exact cache repeat 639→19 ms
+(prior round); single-flight coalescing — 20 concurrent identical requests → 1 leader
+execution + 19 reuses, 27 ms wall; verified semantic cache (lexical Jaccard ≥0.5 in the
+eval + schema validation before reuse): **5/8 paraphrase hits, 8/8 answers correct**,
+misses fall through to execution. Semantic reuse remains lexical, not embedding-based.
+
+**Scheduler**: adaptive concurrency governor (latency-EMA AIMD-lite over heavy nodes,
+daemon-lifetime) bounds oversubscription; `aster doctor` now probes backend
+capabilities. Streaming remains TTFT-measured, not token-streamed to callers.
+
+**Durability hardening**: checkpoints now written per-chunk after ToolCall completion
+(crash between action and level-end no longer risks duplication on resume; tool ids
+are additionally idempotency-derived).
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +

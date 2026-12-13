@@ -18,7 +18,7 @@ use std::time::Instant;
 #[derive(ClapParser)]
 #[command(
     name = "aster",
-    version = "0.3.0",
+    version = "0.4.0",
     about = "ASTER — AI-native typed workflow language, compiler and Cognitive JIT runtime (v0.1)"
 )]
 struct Cli {
@@ -198,7 +198,7 @@ fn run(cli: Cli) -> Result<u8> {
             )?;
             std::fs::write(
                 base.join("Cargo.toml"),
-                "[package]\nname = \"aster-project\"\nversion = \"0.3.0\"\nedition = \"2021\"\n",
+                "[package]\nname = \"aster-project\"\nversion = \"0.4.0\"\nedition = \"2021\"\n",
             )?;
             println!(
                 "Initialized ASTER project '{}' with examples/main.ast",
@@ -295,7 +295,9 @@ fn run(cli: Cli) -> Result<u8> {
                     || !std::env::var("ASTER_USE_REAL_PROVIDER")
                         .map(|v| v == "1")
                         .unwrap_or(false),
-                record_content: false,
+                record_content: std::env::var("ASTER_RECORD_CONTENT")
+                    .map(|v| v == "1")
+                    .unwrap_or(false),
                 specialized: spec,
                 checkpoint_dir: checkpoint_dir.clone(),
                 resume_from: resume_from.clone(),
@@ -520,7 +522,7 @@ fn run(cli: Cli) -> Result<u8> {
                             let doc = serde_json::json!({
                                 "resourceSpans": [{
                                     "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "aster"}}]},
-                                    "scopeSpans": [{"scope": {"name": "aster.runtime", "version": "0.3.0"}, "spans": spans}],
+                                    "scopeSpans": [{"scope": {"name": "aster.runtime", "version": "0.4.0"}, "spans": spans}],
                                 }],
                             });
                             let text = serde_json::to_string_pretty(&doc)?;
@@ -557,6 +559,37 @@ fn run(cli: Cli) -> Result<u8> {
             // folded/DCE'd IR (under guards), falling back to dynamic execution on mismatch.
             let (opt_graph, _notes) = optimize_static(&graph, &prog);
             spec.graph = Some(opt_graph);
+            // Trace compilation: learn deterministic rules replacing model calls where safe.
+            match learn_rules(&prog, w, &all_traces) {
+                Ok(rules) => {
+                    let schema_name = rules
+                        .get("schema")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let trained = rules
+                        .get("trained_on")
+                        .cloned()
+                        .unwrap_or(serde_json::json!(0));
+                    if let Some(g) = &mut spec.graph {
+                        let mut replaced = 0usize;
+                        for n in g.nodes.iter_mut() {
+                            if n.kind == aster_lib::ir::NodeKind::Infer
+                                && n.output_schema.as_deref() == Some(schema_name.as_str())
+                            {
+                                n.kind = aster_lib::ir::NodeKind::LearnedInfer;
+                                n.learned_rules = Some(rules.clone());
+                                n.label = format!("{} [trace-compiled]", n.label);
+                                replaced += 1;
+                            }
+                        }
+                        println!("trace compilation: replaced {} infer node(s) with learned deterministic rules (trained_on={})", replaced, trained);
+                    }
+                }
+                Err(e) => {
+                    println!("trace compilation skipped: {}", e);
+                }
+            }
             if spec.contains_side_effects {
                 println!("WARNING: traces contain act side effects; specialized artifact will refuse blind replay (guards enforce fallback). Human approval required before any side-effect reuse.");
             }
@@ -754,7 +787,7 @@ fn run(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Cmd::Doctor => {
-            println!("ASTER v0.1 doctor");
+            println!("ASTER v0.4.0 doctor");
             println!(
                 "  rustc: {}",
                 std::process::Command::new("rustc")
@@ -783,6 +816,33 @@ fn run(cli: Cli) -> Result<u8> {
                 }
             );
             println!("  cwd traces: .aster/traces");
+            // Backend capability probe: discover what the configured endpoint offers
+            // (ASTER delegates batching/prefix-cache/grammar to the backend and adapts).
+            let probe_base =
+                std::env::var("ASTER_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+            let probe_url = format!("{}/v1/models", probe_base.trim_end_matches('/'));
+            match ureq::get(&probe_url)
+                .timeout(std::time::Duration::from_secs(3))
+                .call()
+            {
+                Ok(resp) => {
+                    let txt = resp.into_string().unwrap_or_default();
+                    let flavor = if txt.contains(".gguf") {
+                        "llama.cpp-style (parallel slots, grammar json_schema; dev-build grammar bug possible)"
+                    } else {
+                        "OpenAI-compatible (check backend docs for grammar/batching)"
+                    };
+                    println!(
+                        "  backend probe {}: reachable; flavor: {}",
+                        probe_url, flavor
+                    );
+                    println!("  capabilities: grammar_constraints=json_schema, streaming=measured-via-ttft, parallel_slots=backend-dependent, prefix_caching=backend-dependent");
+                }
+                Err(e) => println!(
+                    "  backend probe {}: unreachable ({}) — mock/offline mode unaffected",
+                    probe_url, e
+                ),
+            }
             println!("  ok — offline mock mode works without network.");
             Ok(0)
         }
@@ -795,10 +855,25 @@ fn run(cli: Cli) -> Result<u8> {
 // programs (parse+check+lower) keyed by source hash across requests.
 type ProgramCache = Arc<Mutex<HashMap<String, (Program, aster_lib::ir::AirGraph)>>>;
 
+struct SemanticEntry {
+    tokens: std::collections::BTreeSet<String>,
+    result: serde_json::Value,
+}
+struct DaemonState {
+    cache: ProgramCache,
+    store: Arc<TraceStore>,
+    flights: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    semantic: Arc<Mutex<HashMap<String, Vec<SemanticEntry>>>>,
+}
+
 fn serve(port: u16, mock_default: bool) -> Result<u8> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
-    let cache: ProgramCache = Arc::new(Mutex::new(HashMap::new()));
-    let store = Arc::new(open_store(&PathBuf::from(".aster/traces"))?);
+    let state = Arc::new(DaemonState {
+        cache: Arc::new(Mutex::new(HashMap::new())),
+        store: Arc::new(open_store(&PathBuf::from(".aster/traces"))?),
+        flights: Arc::new(Mutex::new(HashMap::new())),
+        semantic: Arc::new(Mutex::new(HashMap::new())),
+    });
     println!(
         "aster daemon listening on http://127.0.0.1:{} (mock_default={})",
         port, mock_default
@@ -806,10 +881,9 @@ fn serve(port: u16, mock_default: bool) -> Result<u8> {
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {
-                let cache = cache.clone();
-                let store = store.clone();
+                let state = state.clone();
                 std::thread::spawn(move || {
-                    let _ = handle_conn(s, cache, store, mock_default);
+                    let _ = handle_conn(s, state, mock_default);
                 });
             }
             Err(_) => continue,
@@ -824,15 +898,227 @@ fn respond(stream: &mut TcpStream, status: u16, body: &serde_json::Value) -> std
     write!(stream, "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", status, reason, text.len(), text)
 }
 
+fn collect_input_tokens(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+    match v {
+        serde_json::Value::String(s) => out.extend(aster_lib::runtime::tokenize_words(s)),
+        serde_json::Value::Array(a) => {
+            for x in a {
+                collect_input_tokens(x, out);
+            }
+        }
+        serde_json::Value::Object(o) => {
+            for x in o.values() {
+                collect_input_tokens(x, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn process_run(
+    req: &serde_json::Value,
+    state: &Arc<DaemonState>,
+    mock_default: bool,
+) -> (u16, serde_json::Value) {
+    let t_all = Instant::now();
+    let source: String = match req.get("source").and_then(|v| v.as_str()) {
+        Some(s) => s.to_string(),
+        None => match req.get("file").and_then(|v| v.as_str()) {
+            Some(f) => match std::fs::read_to_string(f) {
+                Ok(s) => s,
+                Err(e) => {
+                    return (
+                        400,
+                        serde_json::json!({"ok": false, "error": format!("cannot read file: {}", e)}),
+                    )
+                }
+            },
+            None => {
+                return (
+                    400,
+                    serde_json::json!({"ok": false, "error": "missing source or file"}),
+                )
+            }
+        },
+    };
+    let wf_name: Option<String> = req
+        .get("workflow")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let key = aster_lib::trace::hash_value(&serde_json::json!(source))
+        + "@"
+        + wf_name.as_deref().unwrap_or("");
+    let (prog, graph, cache_hit, compile_ms) = {
+        let guard = state.cache.lock().unwrap();
+        if let Some(hit) = guard.get(&key) {
+            (hit.0.clone(), hit.1.clone(), true, 0.0)
+        } else {
+            drop(guard);
+            let t_c = Instant::now();
+            let prog = match parse(&source) {
+                Ok(p) => p,
+                Err(e) => {
+                    return (
+                        400,
+                        serde_json::json!({"ok": false, "stage": "parse", "error": format!("{}", e)}),
+                    )
+                }
+            };
+            let diags = check_program(&prog);
+            if diags.iter().any(|d| d.is_error) {
+                return (
+                    400,
+                    serde_json::json!({"ok": false, "stage": "check", "diagnostics": diags.iter().map(|d| d.json()).collect::<Vec<_>>()}),
+                );
+            }
+            let w = match prog.workflow(wf_name.as_deref()) {
+                Some(w) => w.clone(),
+                None => {
+                    return (
+                        400,
+                        serde_json::json!({"ok": false, "stage": "lower", "error": "workflow not found"}),
+                    )
+                }
+            };
+            let graph = aster_lib::ir::lower(&prog, &w);
+            let cms = t_c.elapsed().as_secs_f64() * 1000.0;
+            state
+                .cache
+                .lock()
+                .unwrap()
+                .insert(key.clone(), (prog.clone(), graph.clone()));
+            (prog, graph, false, cms)
+        }
+    };
+    let input_json: serde_json::Value = req
+        .get("input")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({"value": ""}));
+    // Verified semantic cache (opt-in): lexical similarity + schema validation of the
+    // cached result before reuse. Similarity alone never suffices.
+    let semantic_enabled = std::env::var("ASTER_SEMANTIC_CACHE")
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    let mut in_tokens = std::collections::BTreeSet::new();
+    if semantic_enabled {
+        collect_input_tokens(&input_json, &mut in_tokens);
+        let threshold: f64 = std::env::var("ASTER_SEMANTIC_THRESHOLD")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.85);
+        let ret_schema = prog
+            .workflow(wf_name.as_deref())
+            .and_then(|w| prog.schema(w.ret.base()))
+            .cloned();
+        let hit = {
+            let map = state.semantic.lock().unwrap();
+            map.get(&key).and_then(|entries| {
+                let mut best: Option<(f64, serde_json::Value)> = None;
+                for e in entries {
+                    let inter = e.tokens.intersection(&in_tokens).count() as f64;
+                    let union = e.tokens.union(&in_tokens).count() as f64;
+                    let sim = if union == 0.0 { 0.0 } else { inter / union };
+                    if sim >= threshold && best.as_ref().map(|(bs, _)| sim > *bs).unwrap_or(true) {
+                        best = Some((sim, e.result.clone()));
+                    }
+                }
+                best
+            })
+        };
+        if let Some((sim, result)) = hit {
+            let valid = match &ret_schema {
+                Some(sc) => aster_lib::provider::validate_against_schema(
+                    &aster_lib::value::Value::from_json(&result),
+                    sc,
+                    &prog.enum_map(),
+                )
+                .is_ok(),
+                None => result.is_object(),
+            };
+            if valid {
+                return (
+                    200,
+                    serde_json::json!({"ok": true, "result": result, "cache_hit_kind": "semantic", "similarity": sim, "cache_hit": true}),
+                );
+            }
+        }
+    }
+    let mock_req = req
+        .get("mock")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(mock_default);
+    let spec: Option<SpecializedWorkflow> = req
+        .get("specialized_path")
+        .and_then(|v| v.as_str())
+        .and_then(|p| {
+            std::fs::read_to_string(p)
+                .ok()
+                .and_then(|t| serde_json::from_str::<SpecializedWorkflow>(&t).ok())
+        });
+    let exec_graph = match &spec {
+        Some(s) if s.graph.is_some() => s.graph.clone().unwrap(),
+        _ => graph.clone(),
+    };
+    let cfg = RuntimeConfig {
+        force_mock: mock_req,
+        record_content: std::env::var("ASTER_RECORD_CONTENT")
+            .map(|v| v == "1")
+            .unwrap_or(false),
+        specialized: spec,
+        checkpoint_dir: None,
+        resume_from: None,
+    };
+    match execute(&prog, &exec_graph, &input_json, &cfg) {
+        Ok(outcome) => {
+            let _ = state.store.record(&outcome.trace);
+            if semantic_enabled {
+                let result_json = outcome.value.to_json();
+                state
+                    .semantic
+                    .lock()
+                    .unwrap()
+                    .entry(key.clone())
+                    .or_default()
+                    .push(SemanticEntry {
+                        tokens: in_tokens,
+                        result: result_json,
+                    });
+            }
+            let mut timings = outcome.profile_totals.clone();
+            timings.insert("compile_ms".into(), compile_ms);
+            timings.insert("total_ms".into(), t_all.elapsed().as_secs_f64() * 1000.0);
+            (
+                200,
+                serde_json::json!({
+                    "ok": true,
+                    "result": outcome.value.to_json(),
+                    "run_id": outcome.trace.run_id,
+                    "cache_hit": cache_hit,
+                    "cache_hit_kind": if cache_hit { "compiled" } else { "none" },
+                    "fallback": outcome.fallback,
+                    "fallback_reason": outcome.fallback_reason,
+                    "model_calls": outcome.model_calls,
+                    "prompt_tokens": outcome.prompt_tokens,
+                    "completion_tokens": outcome.completion_tokens,
+                    "repair_attempts": outcome.repair_attempts,
+                    "timings_ms": timings,
+                }),
+            )
+        }
+        Err(e) => (
+            400,
+            serde_json::json!({"ok": false, "stage": "execute", "error": e, "cache_hit": cache_hit}),
+        ),
+    }
+}
+
 fn handle_conn(
     mut stream: TcpStream,
-    cache: ProgramCache,
-    store: Arc<TraceStore>,
+    state: Arc<DaemonState>,
     mock_default: bool,
 ) -> std::io::Result<()> {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
-    // read headers
     let header_end = loop {
         let n = stream.read(&mut chunk)?;
         if n == 0 {
@@ -889,7 +1175,7 @@ fn handle_conn(
         return respond(
             &mut stream,
             200,
-            &serde_json::json!({"ok": true, "version": "0.3.0", "service": "aster-daemon"}),
+            &serde_json::json!({"ok": true, "version": "0.4.0", "service": "aster-daemon"}),
         );
     }
     if method != "POST" || path != "/run" {
@@ -909,137 +1195,20 @@ fn handle_conn(
             )
         }
     };
-    let t_all = Instant::now();
-    let source: String = match req.get("source").and_then(|v| v.as_str()) {
-        Some(s) => s.to_string(),
-        None => match req.get("file").and_then(|v| v.as_str()) {
-            Some(f) => match std::fs::read_to_string(f) {
-                Ok(s) => s,
-                Err(e) => {
-                    return respond(
-                        &mut stream,
-                        400,
-                        &serde_json::json!({"ok": false, "error": format!("cannot read file: {}", e)}),
-                    )
-                }
-            },
-            None => {
-                return respond(
-                    &mut stream,
-                    400,
-                    &serde_json::json!({"ok": false, "error": "missing source or file"}),
-                )
-            }
-        },
+    // Single-flight coalescing: identical concurrent requests share one execution.
+    // Followers block on the flight lock, then hit the exact inference cache.
+    let flight_key = aster_lib::trace::hash_value(&req);
+    let flight_arc = {
+        let mut map = state.flights.lock().unwrap();
+        map.entry(flight_key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
     };
-    let wf_name: Option<String> = req
-        .get("workflow")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let key = aster_lib::trace::hash_value(&serde_json::json!(source))
-        + "@"
-        + wf_name.as_deref().unwrap_or("");
-    let (prog, graph, cache_hit, compile_ms) = {
-        let guard = cache.lock().unwrap();
-        if let Some(hit) = guard.get(&key) {
-            (hit.0.clone(), hit.1.clone(), true, 0.0)
-        } else {
-            drop(guard);
-            let t_c = Instant::now();
-            let prog = match parse(&source) {
-                Ok(p) => p,
-                Err(e) => {
-                    return respond(
-                        &mut stream,
-                        400,
-                        &serde_json::json!({"ok": false, "stage": "parse", "error": format!("{}", e)}),
-                    )
-                }
-            };
-            let diags = check_program(&prog);
-            if diags.iter().any(|d| d.is_error) {
-                return respond(
-                    &mut stream,
-                    400,
-                    &serde_json::json!({"ok": false, "stage": "check", "diagnostics": diags.iter().map(|d| d.json()).collect::<Vec<_>>()}),
-                );
-            }
-            let w = match prog.workflow(wf_name.as_deref()) {
-                Some(w) => w.clone(),
-                None => {
-                    return respond(
-                        &mut stream,
-                        400,
-                        &serde_json::json!({"ok": false, "stage": "lower", "error": "workflow not found"}),
-                    )
-                }
-            };
-            let graph = aster_lib::ir::lower(&prog, &w);
-            let cms = t_c.elapsed().as_secs_f64() * 1000.0;
-            cache
-                .lock()
-                .unwrap()
-                .insert(key.clone(), (prog.clone(), graph.clone()));
-            (prog, graph, false, cms)
-        }
-    };
-    let input_json: serde_json::Value = req
-        .get("input")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({"value": ""}));
-    let mock_req = req
-        .get("mock")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(mock_default);
-    let spec: Option<SpecializedWorkflow> = req
-        .get("specialized_path")
-        .and_then(|v| v.as_str())
-        .and_then(|p| {
-            std::fs::read_to_string(p)
-                .ok()
-                .and_then(|t| serde_json::from_str::<SpecializedWorkflow>(&t).ok())
-        });
-    let exec_graph = match &spec {
-        Some(s) if s.graph.is_some() => s.graph.clone().unwrap(),
-        _ => graph.clone(),
-    };
-    let cfg = RuntimeConfig {
-        force_mock: mock_req,
-        record_content: false,
-        specialized: spec,
-        checkpoint_dir: None,
-        resume_from: None,
-    };
-    match execute(&prog, &exec_graph, &input_json, &cfg) {
-        Ok(outcome) => {
-            let _ = store.record(&outcome.trace);
-            let mut timings = outcome.profile_totals.clone();
-            timings.insert("compile_ms".into(), compile_ms);
-            timings.insert("total_ms".into(), t_all.elapsed().as_secs_f64() * 1000.0);
-            respond(
-                &mut stream,
-                200,
-                &serde_json::json!({
-                    "ok": true,
-                    "result": outcome.value.to_json(),
-                    "run_id": outcome.trace.run_id,
-                    "cache_hit": cache_hit,
-                    "fallback": outcome.fallback,
-                    "fallback_reason": outcome.fallback_reason,
-                    "model_calls": outcome.model_calls,
-                    "prompt_tokens": outcome.prompt_tokens,
-                    "completion_tokens": outcome.completion_tokens,
-                    "repair_attempts": outcome.repair_attempts,
-                    "timings_ms": timings,
-                }),
-            )
-        }
-        Err(e) => respond(
-            &mut stream,
-            400,
-            &serde_json::json!({"ok": false, "stage": "execute", "error": e, "cache_hit": cache_hit}),
-        ),
-    }
+    let _flight_guard = flight_arc.lock().unwrap();
+    let (status, body) = process_run(&req, &state, mock_default);
+    drop(_flight_guard);
+    state.flights.lock().unwrap().remove(&flight_key);
+    respond(&mut stream, status, &body)
 }
 
 fn pct(sorted: &[f64], p: usize) -> f64 {

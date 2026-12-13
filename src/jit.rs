@@ -151,7 +151,7 @@ pub fn analyze_traces(traces: &[RunTrace], workflow: &str) -> Result<Specialized
     }
     Ok(SpecializedWorkflow {
         workflow: workflow.to_string(),
-        version: "0.3.0-spec1".into(),
+        version: "0.4.0-spec1".into(),
         source_traces: mine.len(),
         stable_nodes: stable,
         varying_inputs: varying,
@@ -166,6 +166,178 @@ pub fn analyze_traces(traces: &[RunTrace], workflow: &str) -> Result<Specialized
         validation: ValidationReport::default(),
         graph: None,
     })
+}
+
+/// Trace compilation: learn deterministic replacement rules for an Infer node
+/// from content-recorded traces (ASTER_RECORD_CONTENT=1). Learns a keyword
+/// classifier for the schema's enum field + per-class mode for its Int field.
+/// Requires >=12 examples across >=2 classes with >=3 per class; tokens need
+/// precision >=0.8 and support >=2. Returns JSON rules for a LearnedInfer node.
+pub fn learn_rules(
+    prog: &Program,
+    w: &WorkflowDecl,
+    traces: &[RunTrace],
+) -> Result<serde_json::Value, String> {
+    // Target: first InferLet whose output schema has an enum-typed field.
+    let mut target: Option<(String, String, String, f64, SchemaDecl, String)> = None; // var,provider,instr,temp,schema,enum_field
+    for st in flat_stmts(&w.stmts) {
+        if let StmtKind::InferLet {
+            var,
+            provider,
+            instruction,
+            output,
+            temperature,
+            ..
+        } = &st.kind
+        {
+            if let Some(sc) = prog.schema(output) {
+                for f in &sc.fields {
+                    if prog.enum_decl(f.ty.base()).is_some() {
+                        target = Some((
+                            var.clone(),
+                            provider.clone(),
+                            instruction.clone(),
+                            *temperature,
+                            sc.clone(),
+                            f.name.clone(),
+                        ));
+                        break;
+                    }
+                }
+            }
+            if target.is_some() {
+                break;
+            }
+        }
+    }
+    let (tvar, tprovider, tinstr, ttemp, schema, enum_field) =
+        target.ok_or("no infer node with enum-typed output schema to compile")?;
+    let mut pairs: Vec<(String, serde_json::Value)> = Vec::new();
+    for t in traces.iter().filter(|t| t.workflow == w.name && t.success) {
+        for n in &t.nodes {
+            if n.kind == "Infer" && n.var.as_deref() == Some(tvar.as_str()) {
+                if let (Some(iv), Some(ov)) = (&n.input_value, &n.output_value) {
+                    let text = match iv {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    pairs.push((text, ov.clone()));
+                }
+            }
+        }
+    }
+    if pairs.len() < 12 {
+        return Err(format!("insufficient content-recorded traces for compilation: found {} infer examples (record with ASTER_RECORD_CONTENT=1; need >=12)", pairs.len()));
+    }
+    // class counts
+    let mut class_counts: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    for (_, ov) in &pairs {
+        if let Some(c) = ov.get(&enum_field).and_then(|v| v.as_str()) {
+            *class_counts.entry(c.to_string()).or_insert(0) += 1;
+        }
+    }
+    let classes: Vec<&String> = class_counts
+        .iter()
+        .filter(|(_, c)| **c >= 3)
+        .map(|(k, _)| k)
+        .collect();
+    if classes.len() < 2 {
+        return Err(format!("insufficient class coverage for compilation: classes={:?} (need >=2 classes with >=3 examples)", class_counts));
+    }
+    // token precision/support per class
+    let mut tok_total: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut tok_class: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, usize>,
+    > = std::collections::BTreeMap::new();
+    for (text, ov) in &pairs {
+        let cls = match ov.get(&enum_field).and_then(|v| v.as_str()) {
+            Some(c) => c.to_string(),
+            None => continue,
+        };
+        for tok in crate::runtime::tokenize_words(text) {
+            *tok_total.entry(tok.clone()).or_insert(0) += 1;
+            *tok_class
+                .entry(tok)
+                .or_default()
+                .entry(cls.clone())
+                .or_insert(0) += 1;
+        }
+    }
+    let mut keywords = serde_json::Map::new();
+    for cls in &classes {
+        let mut kws: Vec<String> = Vec::new();
+        for (tok, per) in &tok_class {
+            let support = per.get(*cls).copied().unwrap_or(0);
+            if support >= 2 {
+                let total = tok_total.get(tok).copied().unwrap_or(0);
+                if total > 0 && (support as f64 / total as f64) >= 0.8 {
+                    kws.push(tok.clone());
+                }
+            }
+        }
+        kws.sort();
+        keywords.insert((*cls).clone(), serde_json::json!(kws));
+    }
+    // Int field mode per class
+    let int_field = schema
+        .fields
+        .iter()
+        .find(|f| f.ty.base() == "Int")
+        .map(|f| f.name.clone());
+    let mut int_by_class = serde_json::Map::new();
+    let mut int_global = serde_json::json!(1);
+    if let Some(ifname) = &int_field {
+        let mut global_counts: std::collections::BTreeMap<i64, usize> =
+            std::collections::BTreeMap::new();
+        let mut per_class: std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<i64, usize>,
+        > = std::collections::BTreeMap::new();
+        for (_, ov) in &pairs {
+            if let Some(v) = ov.get(ifname).and_then(|x| x.as_i64()) {
+                *global_counts.entry(v).or_insert(0) += 1;
+                if let Some(c) = ov.get(&enum_field).and_then(|x| x.as_str()) {
+                    *per_class
+                        .entry(c.to_string())
+                        .or_default()
+                        .entry(v)
+                        .or_insert(0) += 1;
+                }
+            }
+        }
+        if let Some((best, _)) = global_counts.iter().max_by_key(|(_, c)| *c) {
+            int_global = serde_json::json!(best);
+        }
+        for cls in &classes {
+            if let Some(m) = per_class.get(*cls) {
+                if let Some((best, _)) = m.iter().max_by_key(|(_, c)| *c) {
+                    int_by_class.insert((*cls).clone(), serde_json::json!(best));
+                }
+            }
+        }
+    }
+    let text_fields: Vec<String> = schema
+        .fields
+        .iter()
+        .filter(|f| f.ty.base() == "Text")
+        .map(|f| f.name.clone())
+        .collect();
+    Ok(serde_json::json!({
+        "schema": schema.name,
+        "enum_field": enum_field,
+        "keywords": keywords,
+        "int_field": int_field,
+        "int_by_class": int_by_class,
+        "int_global": int_global,
+        "text_fields": text_fields,
+        "provider": tprovider,
+        "instruction": tinstr,
+        "temperature": ttemp,
+        "trained_on": pairs.len(),
+    }))
 }
 
 pub fn break_even(compilation_cost: f64, baseline: f64, optimized: f64) -> Option<f64> {

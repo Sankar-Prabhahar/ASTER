@@ -150,6 +150,7 @@ pub fn execute(
     let mut total_repair_attempts: i64 = 0;
     let mut first_heavy_ms: Option<f64> = None;
     let mut fingerprints: HashMap<usize, String> = HashMap::new();
+    let mut input_snapshots: HashMap<usize, serde_json::Value> = HashMap::new();
     let mut cache: HashMap<String, Value> = HashMap::new();
 
     let levels = graph.levels();
@@ -195,6 +196,7 @@ pub fn execute(
                         env.insert(pname.clone(), v.clone());
                     }
                     fingerprints.insert(nid, hash_value(&v.to_json()));
+                    input_snapshots.insert(nid, v.to_json());
                     node_values.insert(nid, v.clone());
                     node_traces.push(mk_trace(
                         node,
@@ -220,6 +222,35 @@ pub fn execute(
                         None,
                         None,
                         "executed",
+                        None,
+                        cfg,
+                    ));
+                }
+                NodeKind::LearnedInfer => {
+                    let t0 = Instant::now();
+                    let (v, used_fallback) = execute_learned(
+                        node,
+                        &env,
+                        prog,
+                        cfg.force_mock,
+                        graph.budget.max_output_tokens,
+                    )?;
+                    if let Some(var) = &node.var {
+                        env.insert(var.clone(), v.clone());
+                    }
+                    node_values.insert(nid, v.clone());
+                    let status = if used_fallback {
+                        "fallback-infer"
+                    } else {
+                        "learned"
+                    };
+                    node_traces.push(mk_trace(
+                        node,
+                        &v,
+                        t0.elapsed().as_secs_f64() * 1000.0,
+                        None,
+                        None,
+                        status,
                         None,
                         cfg,
                     ));
@@ -340,9 +371,15 @@ pub fn execute(
                         }
                     }
                     fingerprints.insert(nid, hash_value(&serde_json::json!({"input": e.render(), "inputs": m, "kind": node.kind.name()})));
+                    // snapshot the primary input value for trace compilation
+                    if let Some(first_var) = vs.first() {
+                        if let Some(vv) = env.get(first_var) {
+                            input_snapshots.insert(nid, vv.to_json());
+                        }
+                    }
                 }
             }
-            let chunk_size = max_concurrency.max(1);
+            let chunk_size = max_concurrency.max(1).min(governor_limit());
             for chunk in heavy.chunks(chunk_size) {
                 if first_heavy_ms.is_none() {
                     first_heavy_ms = Some(start.elapsed().as_secs_f64() * 1000.0);
@@ -384,6 +421,7 @@ pub fn execute(
                     let node = &graph.nodes[nid];
                     match res {
                         Ok((v, pt, ct, prof, dur)) => {
+                            governor_observe(dur);
                             total_repair_attempts += prof.repair_attempts;
                             *profile_totals.entry("prompt_ms".into()).or_insert(0.0) +=
                                 prof.prompt_ms;
@@ -434,6 +472,19 @@ pub fn execute(
                         }
                     }
                 }
+                // Per-chunk checkpoint after side-effecting nodes: a crash after an
+                // `act` completes but before level-end must not duplicate the action
+                // on resume (tool ids are also idempotency-derived, defense in depth).
+                if failed.is_none() {
+                    if let Some(cp) = &checkpoint_path {
+                        if chunk
+                            .iter()
+                            .any(|&cid| graph.nodes[cid].kind == NodeKind::ToolCall)
+                        {
+                            write_checkpoint(cp, &node_values);
+                        }
+                    }
+                }
             }
         }
         if failed.is_none() {
@@ -449,6 +500,17 @@ pub fn execute(
 
     let duration_ms = start.elapsed().as_secs_f64() * 1000.0;
     let success = failed.is_none();
+    // Content recording (opt-in): attach input/output values for trace compilation.
+    if cfg.record_content {
+        for t in node_traces.iter_mut() {
+            if let Some(snap) = input_snapshots.get(&t.node_id) {
+                t.input_value = Some(snap.clone());
+            }
+            if let Some(out) = node_values.get(&t.node_id) {
+                t.output_value = Some(out.to_json());
+            }
+        }
+    }
     // Patch fingerprints: heavy nodes (infer/decide) fingerprint from their input expression values
     for (nid, fp) in &fingerprints {
         if let Some(t) = node_traces.iter_mut().find(|t| t.node_id == *nid) {
@@ -460,7 +522,7 @@ pub fn execute(
     let trace = RunTrace {
         run_id: run_id.clone(),
         workflow: graph.workflow.clone(),
-        workflow_version: "0.3.0".into(),
+        workflow_version: "0.4.0".into(),
         started_at,
         duration_ms,
         success,
@@ -532,6 +594,8 @@ fn mk_trace(
         repair_attempts: 0,
         escalations: 0,
         cache_hit: false,
+        input_value: None,
+        output_value: None,
     }
 }
 
@@ -580,6 +644,61 @@ pub struct NodeProfile {
     pub cache_hit: bool,
 }
 
+/// Degenerate-output detector: tiny models sometimes emit schema-typed placeholder
+/// junk ("string", "text", ...) with high self-confidence. Such output is valid JSON
+/// but semantically empty — treat as low quality so routing can escalate.
+fn is_degenerate_output(v: &Value, sc: &SchemaDecl) -> bool {
+    const PLACEHOLDERS: &[&str] = &[
+        "string", "text", "value", "n/a", "todo", "output", "result", "tbd",
+    ];
+    for f in &sc.fields {
+        if f.ty.base() == "Text" {
+            if let Some(s) = v.field(&f.name).map(|x| x.as_text()) {
+                let t = s.trim().to_lowercase();
+                if PLACEHOLDERS.contains(&t.as_str()) || t == f.name.to_lowercase() {
+                    return true;
+                }
+            }
+        }
+        if f.ty.base() == "List" {
+            if let Some(Value::List(items)) = v.field(&f.name) {
+                if !items.is_empty()
+                    && items
+                        .iter()
+                        .all(|i| PLACEHOLDERS.contains(&i.as_text().trim().to_lowercase().as_str()))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Adaptive concurrency governor: adjusts the heavy-node parallelism limit from
+/// observed node latency (AIMD-lite). Prevents oversubscription collapse when the
+/// backend slows down; relaxes when it is fast. Bounded by workflow max_concurrency.
+static GOV_LIMIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(4);
+static GOV_EMA_MS: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+fn governor_limit() -> usize {
+    GOV_LIMIT.load(std::sync::atomic::Ordering::Relaxed).max(1)
+}
+fn governor_observe(dur_ms: f64) {
+    use std::sync::atomic::Ordering;
+    let mut ema = GOV_EMA_MS.lock().unwrap();
+    if *ema == 0.0 {
+        *ema = dur_ms;
+    } else {
+        *ema = 0.8 * *ema + 0.2 * dur_ms;
+    }
+    let cur = GOV_LIMIT.load(Ordering::Relaxed);
+    if *ema > 3000.0 && cur > 1 {
+        GOV_LIMIT.store(cur - 1, Ordering::Relaxed);
+    } else if *ema < 700.0 && cur < 8 {
+        GOV_LIMIT.store(cur + 1, Ordering::Relaxed);
+    }
+}
+
 /// Exact inference cache (opt-in via ASTER_INFERENCE_CACHE=1). Process-lifetime,
 /// content-addressed: provider/model + instruction + input + schema + sampling.
 fn inference_cache_enabled() -> bool {
@@ -608,6 +727,106 @@ fn pure_global_cache() -> &'static std::sync::Mutex<HashMap<String, Value>> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Value>>> =
         std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+pub fn tokenize_words(text: &str) -> std::collections::BTreeSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .map(|w| w.to_string())
+        .collect()
+}
+
+/// Execute a trace-compiled LearnedInfer node: apply learned keyword rules
+/// deterministically; fall back to the original provider call when the rules
+/// do not confidently apply (no match, ambiguity, or schema-invalid output).
+#[allow(clippy::type_complexity)]
+fn execute_learned(
+    node: &Node,
+    env: &BTreeMap<String, Value>,
+    prog: &Program,
+    force_mock: bool,
+    budget_max_out: Option<i64>,
+) -> Result<(Value, bool), String> {
+    let rules = node
+        .learned_rules
+        .clone()
+        .ok_or("LearnedInfer node missing rules")?;
+    let input_expr = node
+        .input_expr
+        .clone()
+        .ok_or("LearnedInfer node missing input")?;
+    let input_val = eval_expr(&input_expr, env)?;
+    let text = input_val.as_text();
+    let tokens = tokenize_words(&text);
+    let enum_field = rules
+        .get("enum_field")
+        .and_then(|v| v.as_str())
+        .unwrap_or("category")
+        .to_string();
+    let keywords = rules
+        .get("keywords")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let mut scored: Vec<(String, usize)> = keywords
+        .iter()
+        .map(|(class, kws)| {
+            let score = kws
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|k| k.as_str().map(|s| tokens.contains(s)).unwrap_or(false))
+                        .count()
+                })
+                .unwrap_or(0);
+            (class.clone(), score)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.1.cmp(&a.1));
+    let confident = scored.len() >= 2 && scored[0].1 >= 1 && scored[0].1 > scored[1].1;
+    if confident {
+        let best = scored[0].0.clone();
+        let normalized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let summary = if normalized.is_empty() {
+            "n/a".to_string()
+        } else {
+            normalized.chars().take(120).collect()
+        };
+        let mut obj = serde_json::Map::new();
+        obj.insert(enum_field.clone(), serde_json::json!(best));
+        if let Some(int_field) = rules.get("int_field").and_then(|v| v.as_str()) {
+            let iv = rules
+                .get("int_by_class")
+                .and_then(|m| m.get(&best))
+                .cloned()
+                .or_else(|| rules.get("int_global").cloned())
+                .unwrap_or(serde_json::json!(1));
+            obj.insert(int_field.to_string(), iv);
+        }
+        if let Some(fields) = rules.get("text_fields").and_then(|v| v.as_array()) {
+            for f in fields {
+                if let Some(fname) = f.as_str() {
+                    if fname != enum_field {
+                        obj.insert(fname.to_string(), serde_json::json!(summary));
+                    }
+                }
+            }
+        }
+        let candidate = Value::from_json(&serde_json::Value::Object(obj));
+        let schema_ok = match prog.schema(&node.output_schema.clone().unwrap_or_default()) {
+            Some(sc) => validate_against_schema(&candidate, sc, &prog.enum_map()).is_ok(),
+            None => true,
+        };
+        if schema_ok {
+            return Ok((candidate, false));
+        }
+    }
+    // Fallback: original provider inference (same node, kind flipped to Infer).
+    let mut fallback_node = node.clone();
+    fallback_node.kind = NodeKind::Infer;
+    let (v, _, _, _) = execute_heavy(&fallback_node, env, prog, force_mock, budget_max_out)?;
+    Ok((v, true))
 }
 
 #[allow(clippy::type_complexity)]
@@ -702,7 +921,7 @@ fn execute_heavy(
                                             .map(|conf| conf < mc)
                                             .unwrap_or(false),
                                         None => false,
-                                    };
+                                    } || is_degenerate_output(&c.value, sc);
                                     if low_conf && pi + 1 < provider_names.len() {
                                         last_err = format!(
                                             "confidence below min_confidence {}",

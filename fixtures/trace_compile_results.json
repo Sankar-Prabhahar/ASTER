@@ -1,0 +1,86 @@
+{
+  "optimize_ms": 195,
+  "graph_kinds": [
+    "Input",
+    "Compute",
+    "LearnedInfer",
+    "Verify",
+    "Return"
+  ],
+  "trained_on": 60,
+  "keywords": {
+    "account": [
+      "abroad",
+      "access",
+      "demo",
+      "expired",
+      "locked",
+      "new",
+      "office",
+      "product",
+      "see",
+      "travelling",
+      "visit",
+      "your"
+    ],
+    "billing": [
+      "card",
+      "charged",
+      "failed",
+      "invoice",
+      "march",
+      "missing",
+      "need",
+      "resent",
+      "still",
+      "subscription",
+      "twice",
+      "unexpected",
+      "was",
+      "why"
+    ],
+    "general": [
+      "checking",
+      "everything",
+      "just",
+      "normally",
+      "today",
+      "working"
+    ],
+    "technical": [
+      "214",
+      "404",
+      "broken",
+      "buffers",
+      "button",
+      "crashes",
+      "does",
+      "error",
+      "errors",
+      "forever",
+      "nothing",
+      "page",
+      "paid",
+      "playback",
+      "receipt",
+      "then",
+      "video"
+    ]
+  },
+  "baseline_holdout": {
+    "n": 30,
+    "correct": 20,
+    "avg_ms": 611,
+    "median_ms": 594,
+    "learned": 0,
+    "fallback_infer": 0
+  },
+  "compiled_holdout": {
+    "n": 30,
+    "correct": 17,
+    "avg_ms": 160,
+    "median_ms": 51,
+    "learned": 24,
+    "fallback_infer": 6
+  }
+}

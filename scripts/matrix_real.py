@@ -56,7 +56,7 @@ def main():
 
     # doctor
     rc, out, err, _ = run(["doctor"], env)
-    record("doctor", rc == 0 and "ASTER v0.1" in out, out.strip().split(chr(10))[0])
+    record("doctor", rc == 0 and "doctor" in out, out.strip().split(chr(10))[0])
 
     # check valid + invalid + json mode
     rc, out, _, _ = run(["check", "examples/ticket.ast"], env)

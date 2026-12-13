@@ -127,6 +127,8 @@ fn jit_requires_two_traces() {
             repair_attempts: 0,
             escalations: 0,
             cache_hit: false,
+            input_value: None,
+            output_value: None,
         }],
         result_hash: "x".into(),
     };

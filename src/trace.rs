@@ -34,6 +34,12 @@ pub struct NodeTrace {
     pub escalations: i64,
     #[serde(default)]
     pub cache_hit: bool,
+    /// Content recording (opt-in ASTER_RECORD_CONTENT=1 only; privacy default is hashes).
+    /// Required for trace compilation / rule learning.
+    #[serde(default)]
+    pub input_value: Option<serde_json::Value>,
+    #[serde(default)]
+    pub output_value: Option<serde_json::Value>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunTrace {
