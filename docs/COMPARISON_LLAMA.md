@@ -34,6 +34,31 @@ Script: `scripts/compare_llama.py`. Temperature 0 throughout.
   requests after repeated use (see BENCHMARKS.md); this run's first 6 ASTER calls
   were clean. Ollama `/v1` was clean across the full matrix.
 
+## v0.3.0 full comparison (2026-12-13, `scripts/compare_full.py`, n=150 unless noted)
+
+| Path | Valid | Correct | Avg ms | Median ms |
+|---|---|---|---|---|
+| Raw llama-server, plain prompt | 150/150 | 47 (31.3%) | 1426 | 1364 |
+| Raw llama-server + grammar | 150/150 | 47 (31.3%) | 1515 | 1460 |
+| ASTER via llama-server (first 30, fresh server) | 30/30 | 12/30 (40%) | 1429 | 1390 |
+| ASTER via Ollama (same weights) | 150/150 | **93 (62.0%)** | 817 | 731 |
+
+Timed capability demos (same run):
+- Optimizer: 9 → 5 IR nodes (dead pure eliminated, fold+CSE+DCE), semantics preserved.
+- Routing: low-confidence escalation recorded in trace (`escalations=1`, mock-verified mechanism).
+- Checkpoint/resume: resume 49 ms, `model_calls=0`, completed `act` not re-executed.
+- Daemon exact cache: repeat request **639 ms → 19 ms**, identical result.
+- ASTER overhead on the *same* backend (llama): avg parity with raw (1429 vs 1426 ms);
+  median +26 ms. ASTER does not slow inference down materially; it also does not speed
+  the model up. Backend differences dominate (Ollama path ~2× faster than this
+  llama-server config on this CPU).
+- Caveat: ASTER@llama subset is the first 30 dataset rows (shuffled, so roughly
+  representative) on a fresh server; the b12343 grammar degradation appears after
+  sustained mixed-schema load (previous sessions), ASTER's fallback chain absorbs it
+  at extra latency. Raw grammar accuracy (31.3%) < ASTER/Ollama (62%) confounds
+  backend with prompting — the ablation (`docs/BENCHMARKS.md`) isolates prompting
+  (schema-in-prompt) as the cause on a single backend.
+
 ## What ASTER adds beyond llama.cpp
 
 Typed language/checker (unknown fields, undefined vars rejected pre-flight),

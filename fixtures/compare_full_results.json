@@ -1,0 +1,64 @@
+{
+  "raw_llama_plain_x150": {
+    "n": 150,
+    "valid": 150,
+    "correct": 47,
+    "errors": 0,
+    "avg_ms": 1426,
+    "median_ms": 1364,
+    "p95_ms": 1627,
+    "total_s": 214.0
+  },
+  "aster_at_llama_x30_fresh": {
+    "n": 30,
+    "valid": 30,
+    "correct": 12,
+    "errors": 0,
+    "avg_ms": 1429,
+    "median_ms": 1390,
+    "p95_ms": 1758,
+    "total_s": 42.9
+  },
+  "raw_llama_grammar_x150": {
+    "n": 150,
+    "valid": 150,
+    "correct": 47,
+    "errors": 0,
+    "avg_ms": 1515,
+    "median_ms": 1460,
+    "p95_ms": 1921,
+    "total_s": 227.3
+  },
+  "aster_at_ollama_x150": {
+    "n": 150,
+    "valid": 150,
+    "correct": 93,
+    "errors": 0,
+    "avg_ms": 817,
+    "median_ms": 731,
+    "p95_ms": 835,
+    "total_s": 122.6
+  },
+  "optimizer_demo": {
+    "nodes_before": 9,
+    "nodes_after": 5,
+    "removed": 4
+  },
+  "routing_demo": {
+    "rc": 0,
+    "escalations_in_trace": [
+      1
+    ]
+  },
+  "checkpoint_demo": {
+    "first_rc": 0,
+    "resume_rc": 0,
+    "resume_ms": 49,
+    "resume_model_calls_0": true
+  },
+  "daemon_cache_demo": {
+    "first_ms": 639,
+    "second_ms": 19,
+    "same_result": true
+  }
+}
