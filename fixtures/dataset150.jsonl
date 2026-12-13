@@ -1,0 +1,150 @@
+{"email": "Good morning, Can I visit your office to see the product demo? Thank you.", "label": "general", "split": "train"}
+{"email": "Hey there, Can I change my delivery address for future orders?. Please help ASAP.", "label": "general", "split": "train"}
+{"email": "Hi, Can I visit your office to see the product demo?! This is urgent.", "label": "general", "split": "train"}
+{"email": "Hey there, Just checking, is everything working normally today?!", "label": "general", "split": "train"}
+{"email": "Dear support, I get error E-214 every time I try to upload a file.", "label": "technical", "split": "holdout"}
+{"email": "Hi, Is there a mobile app planned for next year?. Please help ASAP.", "label": "general", "split": "train"}
+{"email": "Video playback is broken, it buffers forever and then errors out Regards.", "label": "technical", "split": "train"}
+{"email": "Hi team, Do you have any job openings in the support team? This is urgent.", "label": "general", "split": "train"}
+{"email": "Hello, Please refund the duplicate payment of $9 Thanks!", "label": "billing", "split": "train"}
+{"email": "Hi, The app crashes with error 404 whenever I open settings.", "label": "technical", "split": "holdout"}
+{"email": "Dear support, The sign-in button does nothing on my account page. Thank you.", "label": "account", "split": "train"}
+{"email": "Dear support, Just checking, is everything working normally today?. Please help ASAP.", "label": "general", "split": "train"}
+{"email": "Hello, Two-factor codes never arrive so I cannot log in. Thank you.", "label": "account", "split": "train"}
+{"email": "Hello, Why is there an unexpected charge of $99 on my card?. Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "Hi team, The login page rejects my correct password every time This is urgent.", "label": "account", "split": "holdout"}
+{"email": "Good morning, What payment methods do you accept? Thanks!", "label": "general", "split": "train"}
+{"email": "Hi team, I cannot login, the password reset link never arrives.", "label": "account", "split": "train"}
+{"email": "Hey there, Can I change my delivery address for future orders? Regards.", "label": "general", "split": "train"}
+{"email": "Hi, Just checking, is everything working normally today? Regards.", "label": "general", "split": "train"}
+{"email": "Hey there, Can I visit your office to see the product demo?! Thanks!", "label": "general", "split": "holdout"}
+{"email": "The verification email for my new account never came! Please help ASAP.", "label": "account", "split": "train"}
+{"email": "Hey there, The mobile app closes immediately after launch with error E-214! Thank you.", "label": "technical", "split": "train"}
+{"email": "Hello, I paid $199 but the receipt says $79! Thank you.", "label": "billing", "split": "train"}
+{"email": "Hello, I paid $49 but the receipt says $79! Thank you.", "label": "billing", "split": "train"}
+{"email": "Dear support, The search crashes the app with error 500 Regards.", "label": "technical", "split": "holdout"}
+{"email": "Hello, Is there a mobile app planned for next year? Please help ASAP.", "label": "general", "split": "train"}
+{"email": "Good morning, Two-factor codes never arrive so I cannot log in! Please help ASAP.", "label": "account", "split": "train"}
+{"email": "Hello, Please reset my account password, the link expired This is urgent.", "label": "account", "split": "train"}
+{"email": "Is there a mobile app planned for next year?", "label": "general", "split": "train"}
+{"email": "Hi team, I get error 404 every time I try to upload a file.", "label": "technical", "split": "holdout"}
+{"email": "Hi team, The payment failed but I was still charged $199.", "label": "billing", "split": "train"}
+{"email": "Dear support, Can I change my delivery address for future orders?", "label": "general", "split": "train"}
+{"email": "The app crashes with error 404 whenever I open settings This is urgent.", "label": "technical", "split": "train"}
+{"email": "Dear support, Someone else seems to have access to my account, help! Regards.", "label": "account", "split": "train"}
+{"email": "The page loads blank in my browser, error 500 in console! Thank you.", "label": "technical", "split": "holdout"}
+{"email": "Hey there, Video playback is broken, it buffers forever and then errors out. Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "Hey there, The invoice for March is missing and I need it resent Thanks!", "label": "billing", "split": "train"}
+{"email": "Good morning, The export button throws a bug error every time I click it This is urgent.", "label": "technical", "split": "train"}
+{"email": "Hello, The search crashes the app with error 404 Thanks!", "label": "technical", "split": "train"}
+{"email": "Dear support, I cannot sign in with my email, it says account not found Thank you.", "label": "account", "split": "holdout"}
+{"email": "Good morning, I am locked out of my account after travelling abroad Regards.", "label": "account", "split": "train"}
+{"email": "Good morning, Do you have any job openings in the support team? Please help ASAP.", "label": "general", "split": "train"}
+{"email": "Hi, The sign-in button does nothing on my account page! Please help ASAP.", "label": "account", "split": "train"}
+{"email": "Hey there, I cannot access my account from the new device I bought", "label": "account", "split": "train"}
+{"email": "Good morning, I get error E-214 every time I try to upload a file. Please help ASAP.", "label": "technical", "split": "holdout"}
+{"email": "Hi, The app freezes and shows error E-214 when saving", "label": "technical", "split": "train"}
+{"email": "Hi, Video playback is broken, it buffers forever and then errors out This is urgent.", "label": "technical", "split": "train"}
+{"email": "Hey there, Why is there an unexpected charge of $199 on my card?! This is urgent.", "label": "billing", "split": "train"}
+{"email": "Hi, Just checking, is everything working normally today?! Regards.", "label": "general", "split": "train"}
+{"email": "Hello, I need a copy of my invoice for $29 for tax purposes", "label": "billing", "split": "holdout"}
+{"email": "Dear support, I am locked out of my account after travelling abroad. Thanks!", "label": "account", "split": "train"}
+{"email": "Hello, The verification email for my new account never came! Thank you.", "label": "account", "split": "train"}
+{"email": "Hey there, My account is locked out after too many attempts.", "label": "account", "split": "train"}
+{"email": "Good morning, Please adjust my bill, the amount $9 is incorrect! This is urgent.", "label": "billing", "split": "train"}
+{"email": "Hey there, The sign-in button does nothing on my account page Regards.", "label": "account", "split": "holdout"}
+{"email": "I never authorized the $29 charge on my account Thanks!", "label": "billing", "split": "train"}
+{"email": "Good morning, I was charged twice for my subscription this month.", "label": "billing", "split": "train"}
+{"email": "Hi, Feedback: the new website layout looks great Regards.", "label": "general", "split": "train"}
+{"email": "Dear support, Can you send me your product brochure?. Regards.", "label": "general", "split": "train"}
+{"email": "Dear support, The page loads blank in my browser, error ERR_9 in console! This is urgent.", "label": "technical", "split": "holdout"}
+{"email": "Hello, You billed me after I cancelled my subscription! Thanks!", "label": "billing", "split": "train"}
+{"email": "Dear support, The invoice for March is missing and I need it resent. This is urgent.", "label": "billing", "split": "train"}
+{"email": "Hello, Can I upgrade to a bigger plan later if needed?! Thanks!", "label": "general", "split": "train"}
+{"email": "Good morning, Keyboard shortcuts stopped working, the app is unresponsive. Thank you.", "label": "technical", "split": "train"}
+{"email": "Hey there, The verification email for my new account never came Thank you.", "label": "account", "split": "holdout"}
+{"email": "Hi, The payment failed but I was still charged $199 Regards.", "label": "billing", "split": "train"}
+{"email": "Hi team, I cannot sign in with my email, it says account not found Thank you.", "label": "account", "split": "train"}
+{"email": "Hi team, Please reset my account password, the link expired. Please help ASAP.", "label": "account", "split": "train"}
+{"email": "Hi, Can you explain this $199 fee on my statement?! Regards.", "label": "billing", "split": "train"}
+{"email": "Hi team, Just checking, is everything working normally today?.", "label": "general", "split": "holdout"}
+{"email": "Good morning, Refund my $19 payment, the service was never activated Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "Hi, My credit card was charged $19 twice in one day. Regards.", "label": "billing", "split": "train"}
+{"email": "Hi, I changed my email but cannot verify the new account Thank you.", "label": "account", "split": "train"}
+{"email": "Hi team, Do you offer a discount for students?. This is urgent.", "label": "general", "split": "train"}
+{"email": "Hey there, Can I visit your office to see the product demo? Thank you.", "label": "general", "split": "holdout"}
+{"email": "Hi team, Just wanted to say thanks, the team was very helpful! Thanks!", "label": "general", "split": "train"}
+{"email": "Dear support, The mobile app closes immediately after launch with error 404.", "label": "technical", "split": "train"}
+{"email": "Hi team, Feedback: the new website layout looks great Please help ASAP.", "label": "general", "split": "train"}
+{"email": "Hi, Please adjust my bill, the amount $29 is incorrect. Thanks!", "label": "billing", "split": "train"}
+{"email": "Hey there, The website times out and displays error E-214 This is urgent.", "label": "technical", "split": "holdout"}
+{"email": "Hi, The invoice for March is missing and I need it resent. Thanks!", "label": "billing", "split": "train"}
+{"email": "Hi team, Why is there an unexpected charge of $99 on my card?. Thank you.", "label": "billing", "split": "train"}
+{"email": "Dear support, My account is locked out after too many attempts.", "label": "account", "split": "train"}
+{"email": "Good morning, My account is locked out after too many attempts This is urgent.", "label": "account", "split": "train"}
+{"email": "Hey there, The login page rejects my correct password every time Regards.", "label": "account", "split": "holdout"}
+{"email": "Hey there, Uploading a large file causes error 404 and loses my work! Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "Question about your company, where are you located?! This is urgent.", "label": "general", "split": "train"}
+{"email": "Hello, My account is locked out after too many attempts. This is urgent.", "label": "account", "split": "train"}
+{"email": "Dear support, Two-factor codes never arrive so I cannot log in! Regards.", "label": "account", "split": "train"}
+{"email": "Good morning, The payment failed but I was still charged $9. Regards.", "label": "billing", "split": "holdout"}
+{"email": "Hi, Can you explain this $199 fee on my statement?. Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "Dear support, I need a copy of my invoice for $29 for tax purposes", "label": "billing", "split": "train"}
+{"email": "Good morning, The search crashes the app with error E-214! Thanks!", "label": "technical", "split": "train"}
+{"email": "Hey there, The bill shows $19 but my plan costs $79 Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "Dear support, Since the update the app will not start, it just shows a black screen. Regards.", "label": "technical", "split": "holdout"}
+{"email": "Hello, The sign-in button does nothing on my account page Regards.", "label": "account", "split": "train"}
+{"email": "Hi team, Since the update the app will not start, it just shows a black screen Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "Hello, Please refund the duplicate payment of $9. Thank you.", "label": "billing", "split": "train"}
+{"email": "Hi team, I was charged twice for my subscription this month! Regards.", "label": "billing", "split": "train"}
+{"email": "Hi, Why is there an unexpected charge of $199 on my card?! Thank you.", "label": "billing", "split": "holdout"}
+{"email": "Hi team, Can I visit your office to see the product demo?! This is urgent.", "label": "general", "split": "train"}
+{"email": "Hello, The search crashes the app with error 0x3F Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "Do you offer a discount for students?. Please help ASAP.", "label": "general", "split": "train"}
+{"email": "The search crashes the app with error E-214. Thank you.", "label": "technical", "split": "train"}
+{"email": "Hello, What payment methods do you accept?! Thank you.", "label": "general", "split": "holdout"}
+{"email": "Hi, My account was disabled and I need access restored! This is urgent.", "label": "account", "split": "train"}
+{"email": "Hey there, You billed me after I cancelled my subscription! Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "Hi team, The payment failed but I was still charged $9 Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "Clicking the save button does nothing, seems like a bug! This is urgent.", "label": "technical", "split": "train"}
+{"email": "Hi, I cannot login, the password reset link never arrives!", "label": "account", "split": "holdout"}
+{"email": "Dear support, The search crashes the app with error E-214! Thank you.", "label": "technical", "split": "train"}
+{"email": "Dear support, My invoice total looks wrong, it is higher than usual. Thanks!", "label": "billing", "split": "train"}
+{"email": "Dear support, Please adjust my bill, the amount $29 is incorrect. Thank you.", "label": "billing", "split": "train"}
+{"email": "Hi team, Please refund the duplicate payment of $19! Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "The password reset email does not arrive at my inbox Thanks!", "label": "account", "split": "holdout"}
+{"email": "Hey there, Since the update the app will not start, it just shows a black screen Thank you.", "label": "technical", "split": "train"}
+{"email": "Good morning, The installer fails halfway with error ERR_9! Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "Hi, The bill shows $19 but my plan costs $25. Regards.", "label": "billing", "split": "train"}
+{"email": "Hello, Do you ship internationally to my country?! This is urgent.", "label": "general", "split": "train"}
+{"email": "Hey there, I cannot login, the password reset link never arrives! Please help ASAP.", "label": "account", "split": "holdout"}
+{"email": "Hi team, The app freezes and shows error 404 when saving Thank you.", "label": "technical", "split": "train"}
+{"email": "Hey there, I have a suggestion for a new feature, who do I tell? Thank you.", "label": "general", "split": "train"}
+{"email": "Hi, My account was disabled and I need access restored. Please help ASAP.", "label": "account", "split": "train"}
+{"email": "Hey there, Just checking, is everything working normally today?. Thank you.", "label": "general", "split": "train"}
+{"email": "Hi team, Can I upgrade to a bigger plan later if needed?. Thank you.", "label": "general", "split": "holdout"}
+{"email": "Hey there, Do you have any job openings in the support team?. Thanks!", "label": "general", "split": "train"}
+{"email": "Hey there, Forgot my password and cannot access my account. This is urgent.", "label": "account", "split": "train"}
+{"email": "Hi, Please adjust my bill, the amount $9 is incorrect! Please help ASAP.", "label": "billing", "split": "train"}
+{"email": "Hey there, Can I change my delivery address for future orders?!", "label": "general", "split": "train"}
+{"email": "Hi team, The mobile app closes immediately after launch with error E-214 Please help ASAP.", "label": "technical", "split": "holdout"}
+{"email": "Hello, The page loads blank in my browser, error 0x3F in console! Regards.", "label": "technical", "split": "train"}
+{"email": "Good morning, I cannot access my account from the new device I bought", "label": "account", "split": "train"}
+{"email": "Hey there, The search crashes the app with error E-214 Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "Good morning, The website times out and displays error 0x3F. Thanks!", "label": "technical", "split": "train"}
+{"email": "Hi, I have a suggestion for a new feature, who do I tell? Thanks!", "label": "general", "split": "holdout"}
+{"email": "Hi team, My invoice total looks wrong, it is higher than usual. This is urgent.", "label": "billing", "split": "train"}
+{"email": "Hello, I was charged twice for my subscription this month! This is urgent.", "label": "billing", "split": "train"}
+{"email": "The app crashes with error 0x3F whenever I open settings. Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "My account was disabled and I need access restored. Thanks!", "label": "account", "split": "train"}
+{"email": "Hi, The renewal price jumped to $99 without notice Thanks!", "label": "billing", "split": "holdout"}
+{"email": "Hello, Just wanted to say thanks, the team was very helpful!", "label": "general", "split": "train"}
+{"email": "Hey there, Uploading a large file causes error 0x3F and loses my work! Please help ASAP.", "label": "technical", "split": "train"}
+{"email": "Good morning, The password reset email does not arrive at my inbox. Regards.", "label": "account", "split": "train"}
+{"email": "Hi, I changed my email but cannot verify the new account This is urgent.", "label": "account", "split": "train"}
+{"email": "Since the update the app will not start, it just shows a black screen! Please help ASAP.", "label": "technical", "split": "holdout"}
+{"email": "Hey there, The payment failed but I was still charged $99 Thanks!", "label": "billing", "split": "train"}
+{"email": "Can you send me your product brochure? This is urgent.", "label": "general", "split": "train"}
+{"email": "Hi, I changed my email but cannot verify the new account. Please help ASAP.", "label": "account", "split": "train"}
+{"email": "Hi team, The installer fails halfway with error ERR_9.", "label": "technical", "split": "train"}
+{"email": "Dear support, I changed my email but cannot verify the new account! Regards.", "label": "account", "split": "holdout"}

@@ -1,0 +1,42 @@
+provider local = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+enum Category {
+    billing
+    technical
+    account
+    general
+}
+
+schema Ticket {
+    category: Category
+    priority: Int[1, 5]
+    summary: Text
+}
+
+workflow classify_ticket(email: Text) -> Ticket {
+    budget {
+        max_output_tokens: 512
+        timeout: 20s
+    }
+
+    let normalized = compute trim(email)
+
+    let ticket = infer local {
+        input: normalized
+        instruction: "Classify this support email into exactly one category: billing (charges, invoices, payments, refunds), technical (crashes, errors, bugs), account (login, password, access), or general (anything else)."
+        output: Ticket
+        temperature: 0.0
+    }
+
+    verify ticket {
+        assert ticket.priority >= 1
+        assert ticket.priority <= 5
+        assert ticket.category == "billing" || ticket.category == "technical" || ticket.category == "account" || ticket.category == "general"
+    }
+
+    return ticket
+}

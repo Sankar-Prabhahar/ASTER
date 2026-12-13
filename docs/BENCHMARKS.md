@@ -40,6 +40,75 @@ json_object → capped-plain fallback chain, robust JSON extraction. Ollama's
 stable backend build for production grammar decoding; restart the server to
 clear a poisoned slot state.
 
+## Ablation study (2026-12-13, n=150 labeled, Ollama/Qwen2.5-0.5B, `scripts/ablation.py`)
+
+| Variant | Valid | Correct | Avg ms |
+|---|---|---|---|
+| A raw plain prompt | 100% | 34.0% | 751 |
+| B raw + grammar only | 100% | 34.0% | 814 |
+| C raw + schema-in-prompt + grammar | 100% | **62.7%** | 881 |
+| D ASTER, repair disabled | 100% | 62.0% | 795 |
+| E ASTER, repair enabled | 100% | 62.0% | 778 |
+| F ASTER full (repair + verify workflow) | 100% | 62.0% | 803 |
+
+**Isolation result:** grammar alone changes nothing (A=B, identical outputs at temp 0);
+schema-in-prompt is responsible for essentially all of the accuracy gain (+28.7 pts);
+repair fired 0/450 times (grammar-backed outputs are already valid — repair is insurance
+for weaker backends, cf. llama.cpp plain-mode degeneration); compiler/verify add no
+accuracy *on this task/backend* — they add guarantees (rejection, bounds, budgets, traces).
+ASTER D/E/F ≈ C within noise. Raw results: `fixtures/ablation_results.json`.
+
+## Stage profiling (n=450 ASTER runs, `ASTER_PROFILE=1`, medians)
+
+| Stage | Median ms |
+|---|---|
+| parse | 0.67 |
+| check | 0.11 |
+| lower (IR) | 0.09 |
+| queue (to first heavy dispatch) | 0.31 |
+| prompt construction | 0.013 |
+| schema generation | 0.056 |
+| TTFT (grammar backends buffer: ≈ total) | 707.9 |
+| generation after first byte | ~0.002 |
+| validation | 0.019 |
+| serialization | 0.010 |
+
+All ASTER-internal stages total ≈1.3 ms vs ~708 ms model time (0.2%). Optimization
+worthwhile only at model/backend level; process spawn (~50 ms) was the largest ASTER
+cost — addressed by the daemon (below).
+
+## Cognitive JIT independent test (n=100 changing inputs, `scripts/jit_eval.py`)
+
+- Cold subprocess baseline: 100/100 ok, avg 823 ms (median 769 ms), total 82.3 s.
+- Daemon (`aster serve`, compiled-program cache + guarded specialized artifact):
+  100/100 ok, avg 816 ms (median 785 ms), cache hits 99/100, 0 fallbacks on valid inputs.
+- Compile (optimize) cost: 210 ms analysis-only. Paper break-even from avg saving
+  (7 ms/run): ~28 runs — but the median saving is negative, so this is **not** a robust
+  speedup at n=100. Honest conclusion: v0.2.0 JIT specialization buys validation,
+  guards, and compiled reuse; it does **not** yet reduce per-run model cost (same graph
+  executes). Cost reduction requires deterministic fast-paths / inference caching,
+  which needs content in traces (hashes only today, by privacy design).
+- Guard probes (wrong-typed inputs): fallback correctly detected for object/list/bool
+  email (dynamic execution still succeeded); numeric email accepted by design;
+  single unknown field falls back to the single-field input mapping (known guard gap).
+
+## Parallel throughput (llama-server `--parallel 4`, `scripts/parallel_eval.py`)
+
+4 concurrent `decide` infers in one DAG vs 4 sequential single runs:
+trial 1 (cold): 17.3 s vs 13.5 s (**0.78×** — slot/thread contention); trial 2 (warm):
+7.5 s vs 15.3 s (**2.04×**). Multi-slot parallelism works when warm; CPU-bound small
+models cap the gain. On single-slot backends (Ollama, 1-slot llama-server) ASTER
+parallelism is correctness-only (requests serialize server-side).
+
+## Daemon
+
+`aster serve --port 8787 [--mock]` — persistent HTTP process (GET /health, POST /run
+with {source|file, input, mock?, specialized_path?}). Caches compiled programs by
+source hash (99/100 hits in the JIT test), holds one SQLite connection, records traces,
+supports guarded specialized artifacts per request. Eliminates process spawn (~50 ms)
+and recompilation (~1 ms) per run; end-to-end saving measured ≈7 ms/run avg at
+~800 ms model latency (HTTP + trace-write overhead offsets most of the spawn saving).
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +

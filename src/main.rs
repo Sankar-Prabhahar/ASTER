@@ -7,14 +7,18 @@ use aster_lib::parser::*;
 use aster_lib::runtime::*;
 use aster_lib::trace::*;
 use clap::{Parser as ClapParser, Subcommand};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[derive(ClapParser)]
 #[command(
     name = "aster",
-    version = "0.1.1",
+    version = "0.2.0",
     about = "ASTER — AI-native typed workflow language, compiler and Cognitive JIT runtime (v0.1)"
 )]
 struct Cli {
@@ -99,6 +103,14 @@ enum Cmd {
     },
     /// Environment / toolchain diagnostics
     Doctor,
+    /// Persistent daemon: eliminates per-run process spawn; caches compiled programs.
+    /// HTTP JSON API: GET /health, POST /run {source|file, input, mock?}
+    Serve {
+        #[arg(long, default_value = "8787")]
+        port: u16,
+        #[arg(long)]
+        mock: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -172,7 +184,7 @@ fn run(cli: Cli) -> Result<u8> {
             )?;
             std::fs::write(
                 base.join("Cargo.toml"),
-                "[package]\nname = \"aster-project\"\nversion = \"0.1.1\"\nedition = \"2021\"\n",
+                "[package]\nname = \"aster-project\"\nversion = \"0.2.0\"\nedition = \"2021\"\n",
             )?;
             println!(
                 "Initialized ASTER project '{}' with examples/main.ast",
@@ -235,12 +247,18 @@ fn run(cli: Cli) -> Result<u8> {
             traces,
             specialized,
         } => {
+            let t_parse = Instant::now();
             let prog = load_program(&file)?;
+            let parse_ms = t_parse.elapsed().as_secs_f64() * 1000.0;
+            let t_check = Instant::now();
             check_or_die(&prog, false)?;
+            let check_ms = t_check.elapsed().as_secs_f64() * 1000.0;
             let w = prog
                 .workflow(workflow.as_deref())
                 .ok_or_else(|| anyhow!("workflow not found"))?;
+            let t_lower = Instant::now();
             let graph = aster_lib::ir::lower(&prog, w);
+            let lower_ms = t_lower.elapsed().as_secs_f64() * 1000.0;
             let input_json: serde_json::Value = match input {
                 Some(p) => parse_json_file(&p)?,
                 None => serde_json::json!({"value": ""}),
@@ -281,6 +299,26 @@ fn run(cli: Cli) -> Result<u8> {
             );
             if let Some(r) = &outcome.fallback_reason {
                 println!("fallback: {}", r);
+            }
+            if std::env::var("ASTER_PROFILE")
+                .map(|v| v == "1")
+                .unwrap_or(false)
+            {
+                let mut prof = outcome.profile_totals.clone();
+                prof.insert("parse_ms".into(), parse_ms);
+                prof.insert("check_ms".into(), check_ms);
+                prof.insert("lower_ms".into(), lower_ms);
+                prof.insert("execute_total_ms".into(), outcome.duration_ms);
+                let ser_t = Instant::now();
+                let _ = serde_json::to_string(&outcome.value.to_json());
+                prof.insert(
+                    "serialization_ms".into(),
+                    ser_t.elapsed().as_secs_f64() * 1000.0,
+                );
+                eprintln!(
+                    "[profile] {}",
+                    serde_json::json!({"stages_ms": prof, "repair_attempts": outcome.repair_attempts, "model_calls": outcome.model_calls, "prompt_tokens": outcome.prompt_tokens, "completion_tokens": outcome.completion_tokens})
+                );
             }
             Ok(0)
         }
@@ -615,6 +653,253 @@ fn run(cli: Cli) -> Result<u8> {
             println!("  ok — offline mock mode works without network.");
             Ok(0)
         }
+        Cmd::Serve { port, mock } => serve(port, mock),
+    }
+}
+
+// ---- Persistent daemon (aster serve) ----
+// Eliminates per-run process spawn (~50 ms measured) and caches compiled
+// programs (parse+check+lower) keyed by source hash across requests.
+type ProgramCache = Arc<Mutex<HashMap<String, (Program, aster_lib::ir::AirGraph)>>>;
+
+fn serve(port: u16, mock_default: bool) -> Result<u8> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let cache: ProgramCache = Arc::new(Mutex::new(HashMap::new()));
+    let store = Arc::new(open_store(&PathBuf::from(".aster/traces"))?);
+    println!(
+        "aster daemon listening on http://127.0.0.1:{} (mock_default={})",
+        port, mock_default
+    );
+    for stream in listener.incoming() {
+        match stream {
+            Ok(s) => {
+                let cache = cache.clone();
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    let _ = handle_conn(s, cache, store, mock_default);
+                });
+            }
+            Err(_) => continue,
+        }
+    }
+    Ok(0)
+}
+
+fn respond(stream: &mut TcpStream, status: u16, body: &serde_json::Value) -> std::io::Result<()> {
+    let text = body.to_string();
+    let reason = if status == 200 { "OK" } else { "Bad Request" };
+    write!(stream, "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", status, reason, text.len(), text)
+}
+
+fn handle_conn(
+    mut stream: TcpStream,
+    cache: ProgramCache,
+    store: Arc<TraceStore>,
+    mock_default: bool,
+) -> std::io::Result<()> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    // read headers
+    let header_end = loop {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break Some(pos + 4);
+        }
+        if buf.len() > 1_000_000 {
+            break None;
+        }
+    };
+    let header_end = match header_end {
+        Some(p) => p,
+        None => {
+            return respond(
+                &mut stream,
+                400,
+                &serde_json::json!({"ok": false, "error": "bad request"}),
+            )
+        }
+    };
+    let headers = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = headers.lines();
+    let first = lines.next().unwrap_or("");
+    let mut method = "";
+    let mut path = "";
+    for tok in first.split_whitespace() {
+        if method.is_empty() {
+            method = tok;
+        } else if path.is_empty() {
+            path = tok;
+        }
+    }
+    let content_length: usize = headers
+        .lines()
+        .find_map(|l| {
+            let lower = l.to_lowercase();
+            lower
+                .strip_prefix("content-length:")
+                .and_then(|v| v.trim().parse().ok())
+        })
+        .unwrap_or(0);
+    while buf.len() < header_end + content_length {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let body_bytes = &buf[header_end..(header_end + content_length).min(buf.len())];
+    if method == "GET" && path == "/health" {
+        return respond(
+            &mut stream,
+            200,
+            &serde_json::json!({"ok": true, "version": "0.2.0", "service": "aster-daemon"}),
+        );
+    }
+    if method != "POST" || path != "/run" {
+        return respond(
+            &mut stream,
+            400,
+            &serde_json::json!({"ok": false, "error": "use POST /run or GET /health"}),
+        );
+    }
+    let req: serde_json::Value = match serde_json::from_slice(body_bytes) {
+        Ok(v) => v,
+        Err(e) => {
+            return respond(
+                &mut stream,
+                400,
+                &serde_json::json!({"ok": false, "error": format!("invalid JSON body: {}", e)}),
+            )
+        }
+    };
+    let t_all = Instant::now();
+    let source: String = match req.get("source").and_then(|v| v.as_str()) {
+        Some(s) => s.to_string(),
+        None => match req.get("file").and_then(|v| v.as_str()) {
+            Some(f) => match std::fs::read_to_string(f) {
+                Ok(s) => s,
+                Err(e) => {
+                    return respond(
+                        &mut stream,
+                        400,
+                        &serde_json::json!({"ok": false, "error": format!("cannot read file: {}", e)}),
+                    )
+                }
+            },
+            None => {
+                return respond(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({"ok": false, "error": "missing source or file"}),
+                )
+            }
+        },
+    };
+    let wf_name: Option<String> = req
+        .get("workflow")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let key = aster_lib::trace::hash_value(&serde_json::json!(source))
+        + "@"
+        + wf_name.as_deref().unwrap_or("");
+    let (prog, graph, cache_hit, compile_ms) = {
+        let guard = cache.lock().unwrap();
+        if let Some(hit) = guard.get(&key) {
+            (hit.0.clone(), hit.1.clone(), true, 0.0)
+        } else {
+            drop(guard);
+            let t_c = Instant::now();
+            let prog = match parse(&source) {
+                Ok(p) => p,
+                Err(e) => {
+                    return respond(
+                        &mut stream,
+                        400,
+                        &serde_json::json!({"ok": false, "stage": "parse", "error": format!("{}", e)}),
+                    )
+                }
+            };
+            let diags = check_program(&prog);
+            if diags.iter().any(|d| d.is_error) {
+                return respond(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({"ok": false, "stage": "check", "diagnostics": diags.iter().map(|d| d.json()).collect::<Vec<_>>()}),
+                );
+            }
+            let w = match prog.workflow(wf_name.as_deref()) {
+                Some(w) => w.clone(),
+                None => {
+                    return respond(
+                        &mut stream,
+                        400,
+                        &serde_json::json!({"ok": false, "stage": "lower", "error": "workflow not found"}),
+                    )
+                }
+            };
+            let graph = aster_lib::ir::lower(&prog, &w);
+            let cms = t_c.elapsed().as_secs_f64() * 1000.0;
+            cache
+                .lock()
+                .unwrap()
+                .insert(key.clone(), (prog.clone(), graph.clone()));
+            (prog, graph, false, cms)
+        }
+    };
+    let input_json: serde_json::Value = req
+        .get("input")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({"value": ""}));
+    let mock_req = req
+        .get("mock")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(mock_default);
+    let spec: Option<SpecializedWorkflow> = req
+        .get("specialized_path")
+        .and_then(|v| v.as_str())
+        .and_then(|p| {
+            std::fs::read_to_string(p)
+                .ok()
+                .and_then(|t| serde_json::from_str::<SpecializedWorkflow>(&t).ok())
+        });
+    let cfg = RuntimeConfig {
+        force_mock: mock_req,
+        record_content: false,
+        specialized: spec,
+    };
+    match execute(&prog, &graph, &input_json, &cfg) {
+        Ok(outcome) => {
+            let _ = store.record(&outcome.trace);
+            let mut timings = outcome.profile_totals.clone();
+            timings.insert("compile_ms".into(), compile_ms);
+            timings.insert("total_ms".into(), t_all.elapsed().as_secs_f64() * 1000.0);
+            respond(
+                &mut stream,
+                200,
+                &serde_json::json!({
+                    "ok": true,
+                    "result": outcome.value.to_json(),
+                    "run_id": outcome.trace.run_id,
+                    "cache_hit": cache_hit,
+                    "fallback": outcome.fallback,
+                    "fallback_reason": outcome.fallback_reason,
+                    "model_calls": outcome.model_calls,
+                    "prompt_tokens": outcome.prompt_tokens,
+                    "completion_tokens": outcome.completion_tokens,
+                    "repair_attempts": outcome.repair_attempts,
+                    "timings_ms": timings,
+                }),
+            )
+        }
+        Err(e) => respond(
+            &mut stream,
+            400,
+            &serde_json::json!({"ok": false, "stage": "execute", "error": e, "cache_hit": cache_hit}),
+        ),
     }
 }
 

@@ -9,7 +9,30 @@ pub struct Completion {
     pub prompt_tokens: Option<i64>,
     pub completion_tokens: Option<i64>,
     pub raw: String,
+    /// Stage timings (ms) for profiling: prompt construction, schema generation,
+    /// queue+send latency to first token, generation to completion.
+    pub prompt_ms: f64,
+    pub schema_ms: f64,
+    pub ttft_ms: f64,
+    pub gen_ms: f64,
 }
+impl Completion {
+    pub fn new(value: AValue, pt: Option<i64>, ct: Option<i64>, raw: String) -> Self {
+        Self {
+            value,
+            prompt_tokens: pt,
+            completion_tokens: ct,
+            raw,
+            prompt_ms: 0.0,
+            schema_ms: 0.0,
+            ttft_ms: 0.0,
+            gen_ms: 0.0,
+        }
+    }
+}
+
+/// (content, prompt_tokens, completion_tokens, ttft_ms, gen_ms)
+pub type RawCompletion = (String, Option<i64>, Option<i64>, f64, f64);
 
 pub trait ModelProvider: Send + Sync {
     fn name(&self) -> &str;
@@ -220,12 +243,12 @@ impl ModelProvider for MockProvider {
         let raw = val.to_string();
         let ct = (raw.len() / 4).max(1) as i64;
         let pt = (input_text.len() / 4).max(1) as i64;
-        Ok(Completion {
-            value: AValue::from_json(&val),
-            prompt_tokens: Some(pt),
-            completion_tokens: Some(ct),
+        Ok(Completion::new(
+            AValue::from_json(&val),
+            Some(pt),
+            Some(ct),
             raw,
-        })
+        ))
     }
     fn complete_choice(&self, input: &AValue, choices: &[String]) -> Result<Completion, String> {
         let text = input.as_text().to_lowercase();
@@ -258,12 +281,12 @@ impl ModelProvider for MockProvider {
                 }
             }
         }
-        Ok(Completion {
-            value: AValue::Text(best.clone()),
-            prompt_tokens: Some((input.as_text().len() / 4).max(1) as i64),
-            completion_tokens: Some(1),
-            raw: best,
-        })
+        Ok(Completion::new(
+            AValue::Text(best.clone()),
+            Some((input.as_text().len() / 4).max(1) as i64),
+            Some(1),
+            best,
+        ))
     }
 }
 
@@ -289,7 +312,10 @@ impl OpenAiProvider {
     fn schema_json(&self, schema: Option<&SchemaDecl>) -> Option<Json> {
         schema.map(|sc| field_schema_jsons(sc, &self.enums))
     }
-    fn call(&self, body: Json) -> Result<Json, String> {
+    /// Returns (parsed JSON, ttft_ms, total_ms). Streams the body so TTFT
+    /// (time to first response byte) can be measured separately from generation.
+    fn call(&self, body: Json) -> Result<(Json, f64, f64), String> {
+        use std::io::Read;
         let agent = ureq::AgentBuilder::new()
             .timeout(std::time::Duration::from_secs(self.timeout_secs.max(1)))
             .build();
@@ -301,16 +327,35 @@ impl OpenAiProvider {
                 req = req.set("Authorization", &format!("Bearer {}", k));
             }
         }
-        match req.send_json(body) {
-            Ok(resp) => resp
-                .into_json::<Json>()
-                .map_err(|e| format!("provider returned invalid JSON: {}", e)),
+        let t0 = std::time::Instant::now();
+        let resp = match req.send_json(body) {
+            Ok(r) => r,
             Err(ureq::Error::Status(code, resp)) => {
                 let txt = resp.into_string().unwrap_or_default();
-                Err(format!("provider HTTP {}: {}", code, truncate(&txt, 500)))
+                return Err(format!("provider HTTP {}: {}", code, truncate(&txt, 500)));
             }
-            Err(e) => Err(format!("provider request failed: {}", e)),
+            Err(e) => return Err(format!("provider request failed: {}", e)),
+        };
+        let mut reader = resp.into_reader();
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let mut ttft_ms: Option<f64> = None;
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if ttft_ms.is_none() {
+                        ttft_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                Err(e) => return Err(format!("provider response read failed: {}", e)),
+            }
         }
+        let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let parsed: Json = serde_json::from_slice(&buf)
+            .map_err(|e| format!("provider returned invalid JSON: {}", e))?;
+        Ok((parsed, ttft_ms.unwrap_or(total_ms), total_ms))
     }
     fn complete_raw(
         &self,
@@ -319,7 +364,7 @@ impl OpenAiProvider {
         temperature: f64,
         max_output_tokens: Option<i64>,
         json_mode: bool,
-    ) -> Result<(String, Option<i64>, Option<i64>), String> {
+    ) -> Result<RawCompletion, String> {
         self.complete_raw_mode(
             system,
             user,
@@ -340,7 +385,7 @@ impl OpenAiProvider {
         mode: u8,
         schema: Option<&Json>,
         schema_name: Option<&str>,
-    ) -> Result<(String, Option<i64>, Option<i64>), String> {
+    ) -> Result<RawCompletion, String> {
         // mode: 0=plain, 1=json_object, 2=json_schema (grammar-constrained where supported)
         let mut body = json!({
             "model": self.model,
@@ -376,7 +421,7 @@ impl OpenAiProvider {
         if local || rp_env.is_some() {
             body["repeat_penalty"] = json!(rp_env.unwrap_or(1.1));
         }
-        let resp = self.call(body)?;
+        let (resp, ttft_ms, total_ms) = self.call(body)?;
         let content = resp
             .get("choices")
             .and_then(|c| c.get(0))
@@ -397,7 +442,7 @@ impl OpenAiProvider {
         let ct = usage
             .and_then(|u| u.get("completion_tokens"))
             .and_then(|v| v.as_i64());
-        Ok((content, pt, ct))
+        Ok((content, pt, ct, ttft_ms, (total_ms - ttft_ms).max(0.0)))
     }
 }
 impl ModelProvider for OpenAiProvider {
@@ -418,16 +463,20 @@ impl ModelProvider for OpenAiProvider {
         // Embed the target JSON schema in the prompt: `response_format: json_object`
         // alone does NOT tell the model which keys to produce (works on some hosted
         // APIs via the prompt, fails on small local models). Schema-in-prompt is portable.
+        let t_schema = std::time::Instant::now();
+        let sj = schema.and_then(|sc| self.schema_json(Some(sc)));
+        let schema_ms = t_schema.elapsed().as_secs_f64() * 1000.0;
+        let t_prompt = std::time::Instant::now();
         let system = match schema {
             Some(sc) => {
-                let sj = self.schema_json(Some(sc)).unwrap_or(Json::Null);
+                let _ = sc;
                 // Compact schema + lean boilerplate: fewer tokens, and long/pretty prompts
                 // deterministically crash llama.cpp grammar sampling (HTTP 500 beyond
                 // ~600 prompt chars with a schema, verified 2026-12-13, b12343).
                 format!(
                     "{}\nJSON schema: {}\nRespond with ONLY the JSON object.",
                     instruction,
-                    serde_json::to_string(&sj).unwrap()
+                    serde_json::to_string(sj.as_ref().unwrap_or(&Json::Null)).unwrap()
                 )
             }
             None => format!("{}\nRespond with ONLY the JSON object.", instruction),
@@ -436,9 +485,9 @@ impl ModelProvider for OpenAiProvider {
             AValue::Text(s) => s.clone(),
             other => other.to_json().to_string(),
         };
+        let prompt_ms = t_prompt.elapsed().as_secs_f64() * 1000.0;
         // Prefer grammar-constrained json_schema decoding when a schema exists;
         // fall back to json_object, then plain prompting, if the backend rejects it.
-        let sj = schema.and_then(|sc| self.schema_json(Some(sc)));
         let sname = schema.map(|sc| sc.name.clone());
         let eff_max = max_output_tokens.or(Some(512));
         let attempt = match &sj {
@@ -472,7 +521,7 @@ impl ModelProvider for OpenAiProvider {
                 .or_else(|_| self.complete_raw(&system, &user, temperature, Some(128), false)),
             None => self.complete_raw(&system, &user, temperature, eff_max, true),
         };
-        let (content, pt, ct) = attempt?;
+        let (content, pt, ct, ttft_ms, gen_ms) = attempt?;
         let parsed = extract_json(&content)
             .map_err(|e| format!("{} (raw: {})", e, truncate(&content, 300)))?;
         Ok(Completion {
@@ -480,6 +529,10 @@ impl ModelProvider for OpenAiProvider {
             prompt_tokens: pt,
             completion_tokens: ct,
             raw: content,
+            prompt_ms,
+            schema_ms,
+            ttft_ms,
+            gen_ms,
         })
     }
     fn complete_choice(&self, input: &AValue, choices: &[String]) -> Result<Completion, String> {
@@ -488,7 +541,8 @@ impl ModelProvider for OpenAiProvider {
             AValue::Text(s) => s.clone(),
             other => other.to_json().to_string(),
         };
-        let (content, pt, ct) = self.complete_raw(&system, &user, 0.0, Some(64), false)?;
+        let (content, pt, ct, ttft_ms, gen_ms) =
+            self.complete_raw(&system, &user, 0.0, Some(64), false)?;
         let txt = content.trim().trim_matches('"').trim().to_string();
         let chosen = choices
             .iter()
@@ -506,6 +560,10 @@ impl ModelProvider for OpenAiProvider {
             prompt_tokens: pt,
             completion_tokens: ct,
             raw: txt,
+            prompt_ms: 0.0,
+            schema_ms: 0.0,
+            ttft_ms,
+            gen_ms,
         })
     }
 }

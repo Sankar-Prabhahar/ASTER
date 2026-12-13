@@ -1,0 +1,34 @@
+provider local = openai_compatible {
+    endpoint: env("ASTER_BASE_URL")
+    model: env("ASTER_MODEL")
+    api_key: env_optional("ASTER_API_KEY")
+}
+
+workflow route4(text: Text) -> Text {
+    budget {
+        max_output_tokens: 256
+        timeout: 30s
+        max_concurrency: 4
+    }
+
+    parallel {
+        let a = decide local {
+            input: text
+            choices: ["technical", "billing", "account"]
+        }
+        let b = decide local {
+            input: text
+            choices: ["technical", "billing", "account"]
+        }
+        let c = decide local {
+            input: text
+            choices: ["technical", "billing", "account"]
+        }
+        let d = decide local {
+            input: text
+            choices: ["technical", "billing", "account"]
+        }
+    }
+
+    return a
+}

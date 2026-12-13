@@ -18,6 +18,18 @@ pub struct NodeTrace {
     pub cache_status: String,
     pub error: Option<String>,
     pub output_type: String,
+    #[serde(default)]
+    pub prompt_ms: f64,
+    #[serde(default)]
+    pub schema_ms: f64,
+    #[serde(default)]
+    pub ttft_ms: f64,
+    #[serde(default)]
+    pub gen_ms: f64,
+    #[serde(default)]
+    pub validation_ms: f64,
+    #[serde(default)]
+    pub repair_attempts: i64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunTrace {
@@ -65,6 +77,7 @@ pub fn new_run_id() -> String {
 
 pub struct TraceStore {
     pub db_path: PathBuf,
+    conn: std::sync::Mutex<Connection>,
 }
 impl TraceStore {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -72,7 +85,10 @@ impl TraceStore {
         let db_path = dir.join("traces.db");
         let conn = Connection::open(&db_path)?;
         conn.execute_batch("CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, workflow TEXT, started_at TEXT, duration_ms REAL, success INTEGER, model_calls INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, fallback INTEGER, fallback_reason TEXT, trace_json TEXT);")?;
-        Ok(Self { db_path })
+        Ok(Self {
+            db_path,
+            conn: std::sync::Mutex::new(conn),
+        })
     }
     pub fn in_memory() -> Result<Self> {
         let dir = std::env::temp_dir().join("aster-traces-mem");
@@ -80,7 +96,7 @@ impl TraceStore {
         Self::open(&dir)
     }
     pub fn record(&self, t: &RunTrace) -> Result<()> {
-        let conn = Connection::open(&self.db_path)?;
+        let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT OR REPLACE INTO runs VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![
@@ -100,7 +116,7 @@ impl TraceStore {
         Ok(())
     }
     pub fn list(&self, limit: usize) -> Result<Vec<RunTrace>> {
-        let conn = Connection::open(&self.db_path)?;
+        let conn = self.conn.lock().unwrap();
         let mut stmt =
             conn.prepare("SELECT trace_json FROM runs ORDER BY started_at DESC LIMIT ?1")?;
         let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
@@ -114,7 +130,7 @@ impl TraceStore {
         Ok(out)
     }
     pub fn get(&self, run_id: &str) -> Result<Option<RunTrace>> {
-        let conn = Connection::open(&self.db_path)?;
+        let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT trace_json FROM runs WHERE run_id=?1")?;
         let mut rows = stmt.query(params![run_id])?;
         if let Some(row) = rows.next()? {

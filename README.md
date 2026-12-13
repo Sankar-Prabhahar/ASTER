@@ -68,6 +68,7 @@ for a real model when real mode is requested.
 | `aster optimize <file> --traces dir [--eval holdout.jsonl]` | Cognitive JIT artifact + validation report |
 | `aster bench <file> --runs N` | baseline vs optimized, break-even, no fabricated speedups |
 | `aster doctor` | environment diagnostics (credentials redacted) |
+| `aster serve [--port 8787] [--mock]` | persistent daemon: compiled-program cache, no per-run spawn, HTTP `/run` + `/health` |
 
 ## v0.1 scope (honest)
 

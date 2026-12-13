@@ -1,0 +1,155 @@
+{
+  "dataset_n": 150,
+  "backend": "Ollama /v1, Qwen2.5-0.5B-Instruct Q4_K_M (qwen-aster)",
+  "variants": {
+    "A_raw_plain": {
+      "variant": "A_raw_plain",
+      "n": 150,
+      "valid": 150,
+      "valid_pct": 100.0,
+      "correct": 51,
+      "correct_pct": 34.0,
+      "correct_of_valid_pct": 34.0,
+      "avg_ms": 751,
+      "median_ms": 654,
+      "total_s": 112.7,
+      "errors": 0
+    },
+    "B_raw_grammar": {
+      "variant": "B_raw_grammar",
+      "n": 150,
+      "valid": 150,
+      "valid_pct": 100.0,
+      "correct": 51,
+      "correct_pct": 34.0,
+      "correct_of_valid_pct": 34.0,
+      "avg_ms": 814,
+      "median_ms": 733,
+      "total_s": 122.1,
+      "errors": 0
+    },
+    "C_raw_schema_grammar": {
+      "variant": "C_raw_schema_grammar",
+      "n": 150,
+      "valid": 150,
+      "valid_pct": 100.0,
+      "correct": 94,
+      "correct_pct": 62.7,
+      "correct_of_valid_pct": 62.7,
+      "avg_ms": 881,
+      "median_ms": 849,
+      "total_s": 132.2,
+      "errors": 0
+    },
+    "D_aster_no_repair": {
+      "variant": "D_aster_no_repair",
+      "n": 150,
+      "valid": 150,
+      "valid_pct": 100.0,
+      "correct": 93,
+      "correct_pct": 62.0,
+      "correct_of_valid_pct": 62.0,
+      "avg_ms": 795,
+      "median_ms": 775,
+      "total_s": 119.3,
+      "errors": 0
+    },
+    "E_aster_repair": {
+      "variant": "E_aster_repair",
+      "n": 150,
+      "valid": 150,
+      "valid_pct": 100.0,
+      "correct": 93,
+      "correct_pct": 62.0,
+      "correct_of_valid_pct": 62.0,
+      "avg_ms": 778,
+      "median_ms": 751,
+      "total_s": 116.7,
+      "errors": 0
+    },
+    "F_aster_full": {
+      "variant": "F_aster_full",
+      "n": 150,
+      "valid": 150,
+      "valid_pct": 100.0,
+      "correct": 93,
+      "correct_pct": 62.0,
+      "correct_of_valid_pct": 62.0,
+      "avg_ms": 803,
+      "median_ms": 790,
+      "total_s": 120.4,
+      "errors": 0
+    }
+  },
+  "profile_agg": {
+    "parse_ms": {
+      "n": 450,
+      "median_ms": 0.673,
+      "avg_ms": 0.771,
+      "p95_ms": 1.448
+    },
+    "check_ms": {
+      "n": 450,
+      "median_ms": 0.113,
+      "avg_ms": 0.134,
+      "p95_ms": 0.287
+    },
+    "lower_ms": {
+      "n": 450,
+      "median_ms": 0.091,
+      "avg_ms": 0.11,
+      "p95_ms": 0.234
+    },
+    "queue_ms": {
+      "n": 450,
+      "median_ms": 0.311,
+      "avg_ms": 0.335,
+      "p95_ms": 0.544
+    },
+    "prompt_ms": {
+      "n": 450,
+      "median_ms": 0.013,
+      "avg_ms": 0.014,
+      "p95_ms": 0.021
+    },
+    "schema_ms": {
+      "n": 450,
+      "median_ms": 0.056,
+      "avg_ms": 0.064,
+      "p95_ms": 0.109
+    },
+    "ttft_ms": {
+      "n": 450,
+      "median_ms": 707.899,
+      "avg_ms": 725.781,
+      "p95_ms": 883.506
+    },
+    "gen_ms": {
+      "n": 450,
+      "median_ms": 0.002,
+      "avg_ms": 0.002,
+      "p95_ms": 0.003
+    },
+    "validation_ms": {
+      "n": 450,
+      "median_ms": 0.019,
+      "avg_ms": 0.02,
+      "p95_ms": 0.03
+    },
+    "serialization_ms": {
+      "n": 450,
+      "median_ms": 0.01,
+      "avg_ms": 0.013,
+      "p95_ms": 0.025
+    },
+    "execute_total_ms": {
+      "n": 450,
+      "median_ms": 709.636,
+      "avg_ms": 727.814,
+      "p95_ms": 885.436
+    }
+  },
+  "profile_samples": 450,
+  "repair_attempts_total": 0,
+  "repair_runs": 0
+}

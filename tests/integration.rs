@@ -117,6 +117,12 @@ fn jit_requires_two_traces() {
             cache_status: "executed".into(),
             error: None,
             output_type: "Json".into(),
+            prompt_ms: 0.0,
+            schema_ms: 0.0,
+            ttft_ms: 0.0,
+            gen_ms: 0.0,
+            validation_ms: 0.0,
+            repair_attempts: 0,
         }],
         result_hash: "x".into(),
     };

@@ -1,0 +1,28 @@
+{
+  "baseline_subprocess": {
+    "n": 100,
+    "ok": 100,
+    "avg_ms": 823,
+    "median_ms": 769,
+    "total_s": 82.3
+  },
+  "daemon_compiled": {
+    "n": 100,
+    "ok": 100,
+    "avg_ms": 816,
+    "median_ms": 785,
+    "total_s": 81.6,
+    "cache_hits": 99,
+    "fallbacks_during_runs": 0,
+    "completion_tokens_total": 1459
+  },
+  "compile_cost_ms": 210,
+  "specialized_artifact": true,
+  "per_run_saving_ms": 7,
+  "break_even_runs": 28.1,
+  "guard_probes": {
+    "n": 5,
+    "fallback_detected": 3,
+    "still_succeeded": 5
+  }
+}

@@ -15,6 +15,9 @@ pub struct RunOutcome {
     pub duration_ms: f64,
     pub fallback: bool,
     pub fallback_reason: Option<String>,
+    /// Summed stage timings across heavy nodes + repair count (profiling).
+    pub profile_totals: BTreeMap<String, f64>,
+    pub repair_attempts: i64,
 }
 pub struct RuntimeConfig {
     pub force_mock: bool,
@@ -94,6 +97,9 @@ pub fn execute(
     let mut prompt_tokens: Option<i64> = None;
     let mut completion_tokens: Option<i64> = None;
     let mut node_traces: Vec<NodeTrace> = Vec::new();
+    let mut profile_totals: BTreeMap<String, f64> = BTreeMap::new();
+    let mut total_repair_attempts: i64 = 0;
+    let mut first_heavy_ms: Option<f64> = None;
     let mut fingerprints: HashMap<usize, String> = HashMap::new();
     let mut cache: HashMap<String, Value> = HashMap::new();
 
@@ -277,9 +283,12 @@ pub fn execute(
             }
             let chunk_size = max_concurrency.max(1);
             for chunk in heavy.chunks(chunk_size) {
+                if first_heavy_ms.is_none() {
+                    first_heavy_ms = Some(start.elapsed().as_secs_f64() * 1000.0);
+                }
                 let results: Vec<(
                     usize,
-                    Result<(Value, Option<i64>, Option<i64>, f64), String>,
+                    Result<(Value, Option<i64>, Option<i64>, NodeProfile, f64), String>,
                 )> = std::thread::scope(|scope| {
                     let mut handles = Vec::new();
                     for &nid in chunk {
@@ -304,7 +313,7 @@ pub fn execute(
                     let mut out = Vec::new();
                     for (nid, h) in handles {
                         match h.join() {
-                            Ok((r, dur)) => out.push((nid, r.map(|x| (x.0, x.1, x.2, dur)))),
+                            Ok((r, dur)) => out.push((nid, r.map(|x| (x.0, x.1, x.2, x.3, dur)))),
                             Err(_) => out.push((nid, Err("worker thread panicked".to_string()))),
                         }
                     }
@@ -313,7 +322,16 @@ pub fn execute(
                 for (nid, res) in results {
                     let node = &graph.nodes[nid];
                     match res {
-                        Ok((v, pt, ct, dur)) => {
+                        Ok((v, pt, ct, prof, dur)) => {
+                            total_repair_attempts += prof.repair_attempts;
+                            *profile_totals.entry("prompt_ms".into()).or_insert(0.0) +=
+                                prof.prompt_ms;
+                            *profile_totals.entry("schema_ms".into()).or_insert(0.0) +=
+                                prof.schema_ms;
+                            *profile_totals.entry("ttft_ms".into()).or_insert(0.0) += prof.ttft_ms;
+                            *profile_totals.entry("gen_ms".into()).or_insert(0.0) += prof.gen_ms;
+                            *profile_totals.entry("validation_ms".into()).or_insert(0.0) +=
+                                prof.validation_ms;
                             model_calls += 1;
                             if let Some(x) = pt {
                                 prompt_tokens = Some(prompt_tokens.unwrap_or(0) + x);
@@ -335,6 +353,14 @@ pub fn execute(
                             node_values.insert(nid, v.clone());
                             node_traces
                                 .push(mk_trace(node, &v, dur, pt, ct, "executed", None, cfg));
+                            if let Some(t) = node_traces.last_mut() {
+                                t.prompt_ms = prof.prompt_ms;
+                                t.schema_ms = prof.schema_ms;
+                                t.ttft_ms = prof.ttft_ms;
+                                t.gen_ms = prof.gen_ms;
+                                t.validation_ms = prof.validation_ms;
+                                t.repair_attempts = prof.repair_attempts;
+                            }
                         }
                         Err(e) => {
                             failed = Some(e);
@@ -363,7 +389,7 @@ pub fn execute(
     let trace = RunTrace {
         run_id: run_id.clone(),
         workflow: graph.workflow.clone(),
-        workflow_version: "0.1.1".into(),
+        workflow_version: "0.2.0".into(),
         started_at,
         duration_ms,
         success,
@@ -377,16 +403,21 @@ pub fn execute(
     };
     match failed {
         Some(e) => Err(e),
-        None => Ok(RunOutcome {
-            value: result_value,
-            trace,
-            model_calls,
-            prompt_tokens,
-            completion_tokens,
-            duration_ms,
-            fallback,
-            fallback_reason,
-        }),
+        None => {
+            profile_totals.insert("queue_ms".into(), first_heavy_ms.unwrap_or(0.0));
+            Ok(RunOutcome {
+                value: result_value,
+                trace,
+                model_calls,
+                prompt_tokens,
+                completion_tokens,
+                duration_ms,
+                fallback,
+                fallback_reason,
+                profile_totals,
+                repair_attempts: total_repair_attempts,
+            })
+        }
     }
 }
 
@@ -421,6 +452,12 @@ fn mk_trace(
         cache_status: cache_status.to_string(),
         error: err,
         output_type: out.type_name().to_string(),
+        prompt_ms: 0.0,
+        schema_ms: 0.0,
+        ttft_ms: 0.0,
+        gen_ms: 0.0,
+        validation_ms: 0.0,
+        repair_attempts: 0,
     }
 }
 
@@ -452,13 +489,23 @@ fn execute_pure(
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct NodeProfile {
+    pub prompt_ms: f64,
+    pub schema_ms: f64,
+    pub ttft_ms: f64,
+    pub gen_ms: f64,
+    pub validation_ms: f64,
+    pub repair_attempts: i64,
+}
+
 fn execute_heavy(
     node: &Node,
     env: &BTreeMap<String, Value>,
     prog: &Program,
     force_mock: bool,
     budget_max_out: Option<i64>,
-) -> Result<(Value, Option<i64>, Option<i64>), String> {
+) -> Result<(Value, Option<i64>, Option<i64>, NodeProfile), String> {
     match node.kind {
         NodeKind::Infer => {
             let provider_name = node.provider.clone().unwrap_or_default();
@@ -469,25 +516,54 @@ fn execute_heavy(
             let schema = prog.schema(&schema_name);
             let instruction = node.instruction.clone().unwrap_or_default();
             let temp = node.temperature.unwrap_or(0.0);
-            // bounded repair: at most 1 retry on validation failure
+            // bounded repair: at most 1 retry on validation failure (ASTER_DISABLE_REPAIR=1
+            // disables it — used by the ablation study to isolate repair's contribution).
+            let disable_repair = std::env::var("ASTER_DISABLE_REPAIR")
+                .map(|v| v == "1")
+                .unwrap_or(false);
+            let max_attempts: i64 = if disable_repair { 1 } else { 2 };
             let mut last_err = String::new();
             let mut cur_instruction = instruction.clone();
-            for attempt in 0..=1 {
+            let mut validation_ms = 0.0f64;
+            for attempt in 0..max_attempts {
                 let c = provider
                     .complete_structured(&cur_instruction, &input_val, schema, temp, budget_max_out)
                     .map_err(|e| format!("infer failed (attempt {}): {}", attempt, e))?;
+                let prof = NodeProfile {
+                    prompt_ms: c.prompt_ms,
+                    schema_ms: c.schema_ms,
+                    ttft_ms: c.ttft_ms,
+                    gen_ms: c.gen_ms,
+                    validation_ms,
+                    repair_attempts: attempt,
+                };
                 match schema {
-                    Some(sc) => match validate_against_schema(&c.value, sc, &prog.enum_map()) {
-                        Ok(()) => return Ok((c.value, c.prompt_tokens, c.completion_tokens)),
-                        Err(e) => {
-                            last_err = e;
-                            cur_instruction = format!("{} Previous output was INVALID: {}. Return ONLY a JSON object matching the schema exactly.", instruction, last_err);
-                            if attempt == 1 {
-                                return Err(format!("structured output validation failed after 1 repair attempt: {}", last_err));
+                    Some(sc) => {
+                        let tv = Instant::now();
+                        let vr = validate_against_schema(&c.value, sc, &prog.enum_map());
+                        validation_ms += tv.elapsed().as_secs_f64() * 1000.0;
+                        match vr {
+                            Ok(()) => {
+                                return Ok((
+                                    c.value,
+                                    c.prompt_tokens,
+                                    c.completion_tokens,
+                                    NodeProfile {
+                                        validation_ms,
+                                        ..prof
+                                    },
+                                ));
+                            }
+                            Err(e) => {
+                                last_err = e;
+                                cur_instruction = format!("{} Previous output was INVALID: {}. Return ONLY a JSON object matching the schema exactly.", instruction, last_err);
+                                if attempt == max_attempts - 1 {
+                                    return Err(format!("structured output validation failed after {} repair attempt(s): {}", attempt, last_err));
+                                }
                             }
                         }
-                    },
-                    None => return Ok((c.value, c.prompt_tokens, c.completion_tokens)),
+                    }
+                    None => return Ok((c.value, c.prompt_tokens, c.completion_tokens, prof)),
                 }
             }
             Err(format!("infer validation failed: {}", last_err))
@@ -500,17 +576,28 @@ fn execute_heavy(
             let c = provider
                 .complete_choice(&input_val, &node.choices)
                 .map_err(|e| format!("decide failed: {}", e))?;
+            let prof = NodeProfile {
+                prompt_ms: c.prompt_ms,
+                schema_ms: c.schema_ms,
+                ttft_ms: c.ttft_ms,
+                gen_ms: c.gen_ms,
+                validation_ms: 0.0,
+                repair_attempts: 0,
+            };
             if !node.choices.contains(&c.value.as_text()) && !c.value.as_text().is_empty() {
                 // provider returned free text; constrain to choices if possible
                 return Ok((
                     Value::Text(node.choices.first().cloned().unwrap_or_default()),
                     c.prompt_tokens,
                     c.completion_tokens,
+                    prof,
                 ));
             }
-            Ok((c.value, c.prompt_tokens, c.completion_tokens))
+            Ok((c.value, c.prompt_tokens, c.completion_tokens, prof))
         }
-        NodeKind::ToolCall => execute_tool(node, env),
+        NodeKind::ToolCall => {
+            execute_tool(node, env).map(|(v, a, b)| (v, a, b, NodeProfile::default()))
+        }
         _ => Err("execute_heavy called on non-heavy node".into()),
     }
 }
