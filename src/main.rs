@@ -4,11 +4,9 @@ use aster_lib::checker::*;
 use aster_lib::jit::*;
 use aster_lib::optimizer::*;
 use aster_lib::parser::*;
-use aster_lib::provider::*;
 use aster_lib::runtime::*;
 use aster_lib::trace::*;
 use clap::{Parser as ClapParser, Subcommand};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -16,7 +14,7 @@ use std::time::Instant;
 #[derive(ClapParser)]
 #[command(
     name = "aster",
-    version = "0.1.0",
+    version = "0.1.1",
     about = "ASTER — AI-native typed workflow language, compiler and Cognitive JIT runtime (v0.1)"
 )]
 struct Cli {
@@ -114,6 +112,11 @@ enum TraceCmd {
     },
 }
 
+fn parse_json_file(p: &Path) -> Result<serde_json::Value> {
+    let s = std::fs::read_to_string(p)?;
+    Ok(serde_json::from_str(s.trim_start_matches('\u{feff}'))?)
+}
+
 fn load_program(file: &Path) -> Result<Program> {
     let src =
         std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
@@ -169,7 +172,7 @@ fn run(cli: Cli) -> Result<u8> {
             )?;
             std::fs::write(
                 base.join("Cargo.toml"),
-                "[package]\nname = \"aster-project\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                "[package]\nname = \"aster-project\"\nversion = \"0.1.1\"\nedition = \"2021\"\n",
             )?;
             println!(
                 "Initialized ASTER project '{}' with examples/main.ast",
@@ -239,9 +242,7 @@ fn run(cli: Cli) -> Result<u8> {
                 .ok_or_else(|| anyhow!("workflow not found"))?;
             let graph = aster_lib::ir::lower(&prog, w);
             let input_json: serde_json::Value = match input {
-                Some(p) => serde_json::from_str(
-                    &std::fs::read_to_string(&p)?.trim_start_matches('\u{feff}'),
-                )?,
+                Some(p) => parse_json_file(&p)?,
                 None => serde_json::json!({"value": ""}),
             };
             let spec: Option<SpecializedWorkflow> = match specialized {
@@ -518,9 +519,7 @@ fn run(cli: Cli) -> Result<u8> {
             let graph = aster_lib::ir::lower(&prog, w);
             let (opt_graph, notes) = optimize_static(&graph, &prog);
             let input_json: serde_json::Value = match input {
-                Some(p) => serde_json::from_str(
-                    &std::fs::read_to_string(&p)?.trim_start_matches('\u{feff}'),
-                )?,
+                Some(p) => parse_json_file(&p)?,
                 None => {
                     serde_json::json!({"value": "My invoice is wrong and urgent, please fix my billing account"})
                 }
@@ -537,16 +536,23 @@ fn run(cli: Cli) -> Result<u8> {
                 let mut times = Vec::new();
                 let mut calls = 0i64;
                 let mut toks = 0i64;
+                let mut failures: Vec<String> = Vec::new();
                 for _ in 0..runs.max(1) {
                     let t0 = Instant::now();
-                    if let Ok(o) = execute(&prog, g, &input_json, &cfg) {
-                        calls += o.model_calls;
-                        toks += o.completion_tokens.unwrap_or(0);
+                    match execute(&prog, g, &input_json, &cfg) {
+                        Ok(o) => {
+                            calls += o.model_calls;
+                            toks += o.completion_tokens.unwrap_or(0);
+                        }
+                        Err(e) => failures.push(e),
                     }
                     times.push(t0.elapsed().as_secs_f64() * 1000.0);
                 }
                 times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                println!("{}: n={} avg={:.2}ms p50={:.2}ms p95={:.2}ms model_calls/run={:.1} completion_tokens/run={:.1}", label, times.len(), times.iter().sum::<f64>() / times.len() as f64, pct(&times, 50), pct(&times, 95), calls as f64 / times.len() as f64, toks as f64 / times.len() as f64);
+                println!("{}: n={} failures={}/{} avg={:.2}ms p50={:.2}ms p95={:.2}ms model_calls/run={:.1} completion_tokens/run={:.1}", label, times.len(), failures.len(), times.len(), times.iter().sum::<f64>() / times.len() as f64, pct(&times, 50), pct(&times, 95), calls as f64 / times.len() as f64, toks as f64 / times.len() as f64);
+                if let Some(first) = failures.first() {
+                    println!("{}: first failure: {}", label, first);
+                }
                 (times, calls, toks)
             };
             let (base_t, _, _) = run_n(&graph, "baseline");
@@ -602,7 +608,7 @@ fn run(cli: Cli) -> Result<u8> {
                 {
                     "<set, redacted>"
                 } else {
-                    "<unset>".into()
+                    "<unset>"
                 }
             );
             println!("  cwd traces: .aster/traces");

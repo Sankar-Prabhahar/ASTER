@@ -141,11 +141,7 @@ pub fn lower(p: &Program, w: &WorkflowDecl) -> AirGraph {
                         .iter()
                         .filter_map(|v| var_node.get(v).copied())
                         .collect();
-                    let out = if matches!(st.kind, StmtKind::ComputeLet(..)) {
-                        "Json"
-                    } else {
-                        "Json"
-                    };
+                    let out = "Json";
                     let id = nodes.len();
                     let label = format!("let {} = {}", name, e.render());
                     nodes.push(Node {

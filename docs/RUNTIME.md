@@ -15,6 +15,10 @@
   Output is extracted robustly (fences/prose tolerant) and validated locally;
   one bounded repair retry carries the validation error back to the model.
   Workflow `max_output_tokens` budgets are forwarded as `max_tokens`.
+  Known backend issue: llama.cpp dev builds (b12343) intermittently 500 on
+  grammar requests — see BENCHMARKS.md; ASTER's fallback chain (grammar retry →
+  json_object → capped plain) absorbs transient failures, and Ollama `/v1`
+  structured output passed the full 25-feature real-model matrix cleanly.
   Endpoint/model/key from provider decl `env()`. Activate with
   `ASTER_USE_REAL_PROVIDER=1`. Default endpoint `http://127.0.0.1:8080`
   (llama.cpp server).

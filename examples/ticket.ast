@@ -27,7 +27,7 @@ workflow classify_ticket(email: Text) -> Ticket {
 
     let ticket = infer local {
         input: normalized
-        instruction: "Classify this support email."
+        instruction: "Classify this support email into exactly one category: billing (charges, invoices, payments, refunds), technical (crashes, errors, bugs), account (login, password, access), or general (anything else)."
         output: Ticket
         temperature: 0.0
     }

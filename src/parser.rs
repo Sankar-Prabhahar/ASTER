@@ -29,12 +29,12 @@ impl Parser {
     fn err<T>(&self, code: &str, msg: &str) -> Result<T> {
         let s = self.peek().span;
         Err(anyhow!(
-            "{}:{}:{}: {} {}",
+            "{}:{}:{}: {} {:?}",
             code,
             s.line,
             s.col,
             msg,
-            format!("{:?}", self.peek().tok)
+            self.peek().tok
         ))
     }
     fn is_kw(&self, kw: &str) -> bool {
@@ -42,14 +42,6 @@ impl Parser {
     }
     fn is_sym(&self, s: &str) -> bool {
         matches!(&self.peek().tok, Tok::Sym(x) if x == s)
-    }
-    fn eat_kw(&mut self, kw: &str) -> bool {
-        if self.is_kw(kw) {
-            self.next();
-            true
-        } else {
-            false
-        }
     }
     fn eat_sym(&mut self, s: &str) -> bool {
         if self.is_sym(s) {

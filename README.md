@@ -87,9 +87,11 @@ execution (`act` runs only registered tools — `echo`, `support.create_ticket` 
 under approval gating), tensor/MLIR lowering, streaming, language server,
 package manager.
 
-Verified against a real local model (Qwen2.5-0.5B-Instruct GGUF via
-llama-server): `python scripts/matrix_real.py` exercises all 25 features
-end-to-end in real mode and reports mock-vs-real accuracy on labeled data.
+Verified against real local models downloaded from Hugging Face
+(Qwen2.5-0.5B-Instruct, SmolLM2-360M-Instruct): `python scripts/matrix_real.py`
+exercises all 25 features end-to-end (25/25 on both models via Ollama's
+OpenAI-compatible endpoint; see `docs/BENCHMARKS.md` for accuracy/latency
+numbers and a documented llama.cpp dev-build grammar bug ASTER works around).
 
 See `docs/` for LANGUAGE, ARCHITECTURE, COMPILER, RUNTIME, COGNITIVE_JIT,
 SECURITY, BENCHMARKS, RESEARCH.

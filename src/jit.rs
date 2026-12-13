@@ -147,7 +147,7 @@ pub fn analyze_traces(traces: &[RunTrace], workflow: &str) -> Result<Specialized
     }
     Ok(SpecializedWorkflow {
         workflow: workflow.to_string(),
-        version: "0.1.0-spec1".into(),
+        version: "0.1.1-spec1".into(),
         source_traces: mine.len(),
         stable_nodes: stable,
         varying_inputs: varying,

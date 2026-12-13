@@ -56,7 +56,7 @@ pub fn optimize_static(g: &AirGraph, prog: &Program) -> (AirGraph, Vec<String>) 
             }
         }
         // update var_node
-        for (v, nid) in g.var_node.iter_mut() {
+        for (_v, nid) in g.var_node.iter_mut() {
             if let Some(&prev) = remap.get(nid) {
                 *nid = prev;
             }

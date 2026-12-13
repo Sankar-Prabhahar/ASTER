@@ -162,13 +162,11 @@ fn fill_field(
         },
         "Bool" => json!(lower.contains("yes") || lower.contains("true")),
         "List" => {
-            let inner = match ty {
-                TypeExpr::Named(_, a) => a
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| TypeExpr::named("Text")),
-                _ => TypeExpr::named("Text"),
-            };
+            let TypeExpr::Named(_, a) = ty;
+            let inner = a
+                .first()
+                .cloned()
+                .unwrap_or_else(|| TypeExpr::named("Text"));
             json!([fill_field(name, &inner, input_text, schema_name, enums)])
         }
         _ => {
@@ -332,6 +330,7 @@ impl OpenAiProvider {
             None,
         )
     }
+    #[allow(clippy::too_many_arguments)]
     fn complete_raw_mode(
         &self,
         system: &str,
@@ -422,12 +421,16 @@ impl ModelProvider for OpenAiProvider {
         let system = match schema {
             Some(sc) => {
                 let sj = self.schema_json(Some(sc)).unwrap_or(Json::Null);
-                format!("{}\n\nRespond with ONLY a single JSON object. No markdown fences, no commentary. The object must match this JSON schema exactly (all required keys, correct types, no extra keys):\n{}", instruction, serde_json::to_string_pretty(&sj).unwrap())
+                // Compact schema + lean boilerplate: fewer tokens, and long/pretty prompts
+                // deterministically crash llama.cpp grammar sampling (HTTP 500 beyond
+                // ~600 prompt chars with a schema, verified 2026-12-13, b12343).
+                format!(
+                    "{}\nJSON schema: {}\nRespond with ONLY the JSON object.",
+                    instruction,
+                    serde_json::to_string(&sj).unwrap()
+                )
             }
-            None => format!(
-                "{}\n\nRespond with ONLY a single JSON object. No markdown fences, no commentary.",
-                instruction
-            ),
+            None => format!("{}\nRespond with ONLY the JSON object.", instruction),
         };
         let user = match input {
             AValue::Text(s) => s.clone(),
@@ -449,10 +452,24 @@ impl ModelProvider for OpenAiProvider {
                     Some(s),
                     sname.as_deref(),
                 )
+                // llama.cpp dev builds intermittently 500 on grammar requests after
+                // KV-prefix reuse; a second grammar attempt often lands on a clean slot.
+                .or_else(|_| {
+                    self.complete_raw_mode(
+                        &system,
+                        &user,
+                        temperature,
+                        eff_max,
+                        2,
+                        Some(s),
+                        sname.as_deref(),
+                    )
+                })
                 .or_else(|_| {
                     self.complete_raw_mode(&system, &user, temperature, eff_max, 1, None, None)
                 })
-                .or_else(|_| self.complete_raw(&system, &user, temperature, eff_max, false)),
+                // Plain prompting is the last resort: tiny models often degenerate, so cap tokens hard.
+                .or_else(|_| self.complete_raw(&system, &user, temperature, Some(128), false)),
             None => self.complete_raw(&system, &user, temperature, eff_max, true),
         };
         let (content, pt, ct) = attempt?;
@@ -506,7 +523,7 @@ pub fn extract_json(content: &str) -> Result<Json, String> {
         return Ok(v);
     }
     // find first { or [ and try progressively shorter slices from the matching end
-    if let Some(start) = unfenced.find(|c| c == '{' || c == '[') {
+    if let Some(start) = unfenced.find(['{', '[']) {
         for end in (start + 1..=unfenced.len()).rev() {
             if let Ok(v) = serde_json::from_str::<Json>(&unfenced[start..end]) {
                 return Ok(v);
@@ -532,8 +549,16 @@ pub fn field_schema_jsons(sc: &SchemaDecl, enums: &BTreeMap<String, Vec<String>>
             }
         };
         if let Some((lo, hi)) = f.bounds {
-            prop["minimum"] = json!(lo);
-            prop["maximum"] = json!(hi);
+            // Integer bounds MUST be emitted as JSON integers: llama.cpp's grammar
+            // builder rejects `1.0` for integer minimum/maximum (HTTP 500, verified
+            // against Qwen2.5-0.5B + llama-server b12343 on 2026-12-13).
+            if f.ty.base() == "Int" {
+                prop["minimum"] = json!(lo as i64);
+                prop["maximum"] = json!(hi as i64);
+            } else {
+                prop["minimum"] = json!(lo);
+                prop["maximum"] = json!(hi);
+            }
         }
         props.insert(f.name.clone(), prop);
     }

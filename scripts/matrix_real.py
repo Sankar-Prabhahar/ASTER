@@ -22,14 +22,17 @@ def run(args, env_extra=None, timeout=300, cwd=None):
                        cwd=str(cwd or ROOT))
     return p.returncode, p.stdout, p.stderr, time.time() - t0
 
+BASE_URL = os.environ.get("MATRIX_BASE_URL", "http://127.0.0.1:8080")
+MODEL_NAME = os.environ.get("MATRIX_MODEL", "qwen2.5-0.5b-instruct")
+
 def real_env():
-    return {"ASTER_USE_REAL_PROVIDER": "1", "ASTER_BASE_URL": "http://127.0.0.1:8080",
-            "ASTER_MODEL": "qwen2.5-0.5b-instruct"}
+    return {"ASTER_USE_REAL_PROVIDER": "1", "ASTER_BASE_URL": BASE_URL,
+            "ASTER_MODEL": MODEL_NAME}
 
 def wait_server():
     for _ in range(60):
         try:
-            with urllib.request.urlopen("http://127.0.0.1:8080/v1/models", timeout=5) as r:
+            with urllib.request.urlopen(BASE_URL + "/v1/models", timeout=5) as r:
                 if r.status == 200: return True
         except Exception:
             pass
@@ -37,9 +40,13 @@ def wait_server():
     return False
 
 def first_json_obj(stdout):
-    # aster run prints pretty JSON then a '--- run ...' trailer line
-    txt = stdout.split("--- run")[0].strip()
-    return json.loads(txt)
+    # aster run may print warnings, then pretty JSON, then a '--- run ...' trailer
+    txt = stdout.split("--- run")[0]
+    start = txt.find("{")
+    if start < 0:
+        # decide returns a bare JSON string like "billing"
+        return json.loads(txt.strip().split(chr(10))[-1].strip())
+    return json.loads(txt[start:].strip())
 
 def main():
     if not MOCK_ONLY and not wait_server():

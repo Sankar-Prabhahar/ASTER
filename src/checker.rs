@@ -78,10 +78,8 @@ fn defined_type(p: &Program, t: &TypeExpr) -> bool {
     if p.schema(b).is_some() || p.enum_decl(b).is_some() {
         return true;
     }
-    if let TypeExpr::Named(_, args) = t {
-        return args.iter().all(|a| defined_type(p, a));
-    }
-    false
+    let TypeExpr::Named(_, args) = t;
+    args.iter().all(|a| defined_type(p, a))
 }
 
 fn collect_vars(e: &Expr, out: &mut Vec<String>) {
@@ -545,14 +543,12 @@ fn check_stmts(
                     validate_fields_prog(p, a, env, diags, st.span);
                 }
                 // promote Candidate<T> -> Verified<T> after successful verify (type-level)
-                if let Some(t) = env.get(target).cloned() {
-                    if let TypeExpr::Named(n, args) = &t {
-                        if n == "Candidate" && args.len() == 1 {
-                            env.insert(
-                                target.clone(),
-                                TypeExpr::Named("Verified".into(), args.clone()),
-                            );
-                        }
+                if let Some(TypeExpr::Named(n, args)) = env.get(target).cloned() {
+                    if n == "Candidate" && args.len() == 1 {
+                        env.insert(
+                            target.clone(),
+                            TypeExpr::Named("Verified".into(), args.clone()),
+                        );
                     }
                 }
             }

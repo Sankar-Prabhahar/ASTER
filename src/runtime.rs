@@ -3,8 +3,7 @@ use crate::ir::*;
 use crate::provider::*;
 use crate::trace::*;
 use crate::value::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 pub struct RunOutcome {
@@ -57,6 +56,7 @@ fn input_value_for_param(
 
 /// Execute an AIR graph with dependency-aware scheduling.
 /// Independent nodes in the same topological level run concurrently (bounded threads).
+#[allow(clippy::type_complexity)]
 pub fn execute(
     prog: &Program,
     graph: &AirGraph,
@@ -229,7 +229,7 @@ pub fn execute(
                 NodeKind::Return => {
                     let t0 = Instant::now();
                     let e = node.expr.clone().ok_or("return node missing expr")?;
-                    let v = eval_expr(&e, &env).map_err(|e| e)?;
+                    let v = eval_expr(&e, &env)?;
                     result_value = v.clone();
                     node_values.insert(nid, v.clone());
                     node_traces.push(mk_trace(
@@ -363,7 +363,7 @@ pub fn execute(
     let trace = RunTrace {
         run_id: run_id.clone(),
         workflow: graph.workflow.clone(),
-        workflow_version: "0.1.0".into(),
+        workflow_version: "0.1.1".into(),
         started_at,
         duration_ms,
         success,
@@ -390,6 +390,7 @@ pub fn execute(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mk_trace(
     node: &Node,
     out: &Value,
