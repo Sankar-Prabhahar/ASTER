@@ -59,6 +59,26 @@ Timed capability demos (same run):
   backend with prompting — the ablation (`docs/BENCHMARKS.md`) isolates prompting
   (schema-in-prompt) as the cause on a single backend.
 
+## v0.4.0 full comparison (2026-12-13, `scripts/compare_v04.py`)
+
+| Path | n | Valid | Correct | Avg ms | Median ms |
+|---|---|---|---|---|---|
+| Raw llama, plain | 150 | 150 | 47 (31.3%) | 1424 | 1346 |
+| Raw llama, grammar | 150 | 150 | 47 (31.3%) | 1375 | 1351 |
+| ASTER via llama (fresh server) | 30 | 30 | 12 (40%) | 1264 | 1250 |
+| ASTER via Ollama (same weights) | 150 | 150 | **93 (62.0%)** | 757 | 667 |
+| ASTER trace-compiled via llama (holdout) | 30 | 30 | 17 (56.7%) | 293 | **53** |
+
+Live demos this run:
+- **Routing:** SmolLM2's degenerate output (confidence 1.0, findings `["string",…]`)
+  was detected and escalated to Qwen (`escalations=1`), returning a real analysis in 13.5 s total.
+- **Trace compilation:** 24/30 holdout cases needed **no model call** (median 53 ms vs
+  ~1250 ms uncompiled on the same backend — ~24× median latency), 6/30 fell back to inference.
+- **Optimizer:** 9 → 5 IR nodes (fold/CSE/DCE). **Checkpoint resume:** 45 ms, `model_calls=0`.
+- **Parallel (4 slots):** trial 1 (cold) 1.31×, trial 2 (warm) **2.81×** vs sequential.
+- ASTER@llama showed no grammar-500 degradation in the first 30 calls on a fresh server
+  (compact prompt + fallback chain); sustained-load degradation remains a backend property.
+
 ## What ASTER adds beyond llama.cpp
 
 Typed language/checker (unknown fields, undefined vars rejected pre-flight),

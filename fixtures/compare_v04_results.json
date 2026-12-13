@@ -1,0 +1,91 @@
+{
+  "raw_llama_plain_x150": {
+    "n": 150,
+    "valid": 150,
+    "correct": 47,
+    "errors": 0,
+    "avg_ms": 1424,
+    "median_ms": 1346,
+    "p95_ms": 1617,
+    "total_s": 213.7
+  },
+  "aster_at_llama_x30": {
+    "n": 30,
+    "valid": 30,
+    "correct": 12,
+    "errors": 0,
+    "avg_ms": 1264,
+    "median_ms": 1250,
+    "p95_ms": 1337,
+    "total_s": 37.9
+  },
+  "raw_llama_grammar_x150": {
+    "n": 150,
+    "valid": 150,
+    "correct": 47,
+    "errors": 0,
+    "avg_ms": 1375,
+    "median_ms": 1351,
+    "p95_ms": 1602,
+    "total_s": 206.2
+  },
+  "aster_at_ollama_x150": {
+    "n": 150,
+    "valid": 150,
+    "correct": 93,
+    "errors": 0,
+    "avg_ms": 757,
+    "median_ms": 667,
+    "p95_ms": 773,
+    "total_s": 113.6
+  },
+  "compiled_at_llama_holdout30": {
+    "graph_kinds": [
+      "Input",
+      "Compute",
+      "LearnedInfer",
+      "Verify",
+      "Return"
+    ],
+    "correct": 17,
+    "learned": 24,
+    "fallback_infer": 6,
+    "median_ms": 53,
+    "avg_ms": 293
+  },
+  "routing_demo_live": {
+    "rc": 0,
+    "ms": 13543,
+    "escalations": [
+      1
+    ],
+    "result": {
+      "confidence": 0.99,
+      "findings": [
+        "The total amount on your invoice is incorrect. Please double-check the amount."
+      ],
+      "summary": "The total amount on your invoice is incorrect. Please double-check the amount."
+    }
+  },
+  "optimizer_demo": {
+    "nodes_before": 9,
+    "nodes_after": 5
+  },
+  "checkpoint_demo": {
+    "resume_ms": 45,
+    "model_calls_0": true,
+    "rc": 0
+  },
+  "parallel_trials": [
+    {
+      "parallel4_ms": 12056,
+      "sequential4_ms": 15818,
+      "speedup": 1.31
+    },
+    {
+      "parallel4_ms": 5579,
+      "sequential4_ms": 15656,
+      "speedup": 2.81
+    }
+  ]
+}
