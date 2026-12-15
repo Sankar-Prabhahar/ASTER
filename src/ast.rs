@@ -145,7 +145,8 @@ pub struct Budget {
     pub max_model_calls: Option<i64>,
     pub max_input_tokens: Option<i64>,
     pub max_output_tokens: Option<i64>,
-    pub timeout_secs: Option<u64>,
+    /// Wall-clock workflow budget in seconds (fractional: `timeout: 500ms` = 0.5).
+    pub timeout_secs: Option<f64>,
     pub max_concurrency: Option<usize>,
 }
 
@@ -292,7 +293,15 @@ fn fmt_stmts(stmts: &[Stmt], d: usize) -> String {
                     s.push_str(&format!("{}    max_model_calls: {}\n", ind, v));
                 }
                 if let Some(v) = b.timeout_secs {
-                    s.push_str(&format!("{}    timeout: {}s\n", ind, v));
+                    if v.fract() == 0.0 {
+                        s.push_str(&format!("{}    timeout: {}s\n", ind, v as u64));
+                    } else {
+                        s.push_str(&format!(
+                            "{}    timeout: {}ms\n",
+                            ind,
+                            (v * 1000.0).round() as u64
+                        ));
+                    }
                 }
                 if let Some(v) = b.max_concurrency {
                     s.push_str(&format!("{}    max_concurrency: {}\n", ind, v));

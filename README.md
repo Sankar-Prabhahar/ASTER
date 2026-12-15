@@ -67,6 +67,8 @@ for a real model when real mode is requested.
 | `aster trace list\|show <run-id>` | SQLite trace history (hashes only by default) |
 | `aster optimize <file> --traces dir [--eval holdout.jsonl]` | Cognitive JIT artifact + validation report |
 | `aster bench <file> --runs N` | baseline vs optimized, break-even, no fabricated speedups |
+| `aster eval <file> --dataset d.jsonl [--mock] [--out r.json]` | accuracy/validity/latency/token/call report on a JSONL dataset; flags deterministic coverage and false-deterministic answers |
+| `aster lsp` | language server over stdio: diagnostics, hover, completion, formatting, symbols |
 | `aster doctor` | environment diagnostics (credentials redacted) |
 | `aster serve [--port 8787] [--mock]` | persistent daemon: compiled-program cache, no per-run spawn, HTTP `/run` + `/health` |
 
@@ -85,8 +87,9 @@ stable/varying analysis, guards, holdout validation, fallback — never blind
 
 Postponed (by design): custom GPU kernels, model training, arbitrary shell
 execution (`act` runs only registered tools — `echo`, `support.create_ticket` —
-under approval gating), tensor/MLIR lowering, streaming, language server,
-package manager.
+under approval gating), tensor/MLIR lowering, streaming, package manager.
+`aster lsp` covers diagnostics/hover/completion/formatting/symbols, not the
+full Language Server Protocol surface.
 
 Verified against real local models downloaded from Hugging Face
 (Qwen2.5-0.5B-Instruct, SmolLM2-360M-Instruct): `python scripts/matrix_real.py`

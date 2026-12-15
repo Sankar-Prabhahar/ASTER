@@ -1,0 +1,363 @@
+{
+  "rows": [
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 527.2904000000001,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 142,
+      "result": {
+        "category": "billing",
+        "priority": 1,
+        "summary": "billing"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 586.1498,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 144,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "payment"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 603.503,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 139,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "exception"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 17,
+      "correct": true,
+      "duration_ms": 629.4308,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 143,
+      "result": {
+        "category": "billing",
+        "priority": 5,
+        "summary": "renewal cost"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 590.3474,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 148,
+      "result": {
+        "category": "account",
+        "priority": 1,
+        "summary": "payment"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 17,
+      "correct": false,
+      "duration_ms": 647.4638,
+      "expected": "general",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 139,
+      "result": {
+        "category": "account",
+        "priority": 5,
+        "summary": "reseller near me"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 608.5070000000001,
+      "expected": "general",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 140,
+      "result": {
+        "category": "account",
+        "priority": 4,
+        "summary": "general"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 545.9988999999999,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 142,
+      "result": {
+        "category": "billing",
+        "priority": 5,
+        "summary": "billing"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 612.0641999999999,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 146,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "charges"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": null,
+      "correct": true,
+      "duration_ms": 0.23,
+      "expected": "technical",
+      "fallback": false,
+      "learned": true,
+      "model_calls": 0,
+      "ok": true,
+      "prompt_tokens": null,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "Hi, Uploading a large file causes error 404 and loses my work Please help ASAP."
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 512.9064,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 137,
+      "result": {
+        "category": "technical",
+        "priority": 1,
+        "summary": "errors"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": null,
+      "correct": true,
+      "duration_ms": 0.2498,
+      "expected": "technical",
+      "fallback": false,
+      "learned": true,
+      "model_calls": 0,
+      "ok": true,
+      "prompt_tokens": null,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "Hey there, The page loads blank in my browser, error 500 in console! Regards."
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 15,
+      "correct": true,
+      "duration_ms": 570.7884,
+      "expected": "account",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 139,
+      "result": {
+        "category": "account",
+        "priority": 5,
+        "summary": "locked out"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 656.1669999999999,
+      "expected": "general",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 143,
+      "result": {
+        "category": "account",
+        "priority": 1,
+        "summary": "general"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 602.5019,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 149,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "payment"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 15,
+      "correct": false,
+      "duration_ms": 664.6936,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 149,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "service activation"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": null,
+      "correct": true,
+      "duration_ms": 0.2745,
+      "expected": "technical",
+      "fallback": false,
+      "learned": true,
+      "model_calls": 0,
+      "ok": true,
+      "prompt_tokens": null,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "Good morning, Uploading a large file causes error 404 and loses my work."
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 591.9734,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 144,
+      "result": {
+        "category": "billing",
+        "priority": 5,
+        "summary": "urgent"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 15,
+      "correct": false,
+      "duration_ms": 661.6919,
+      "expected": "account",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 140,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "locked out"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": null,
+      "correct": true,
+      "duration_ms": 0.3268,
+      "expected": "technical",
+      "fallback": false,
+      "learned": true,
+      "model_calls": 0,
+      "ok": true,
+      "prompt_tokens": null,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "Hey there, Uploading a large file causes error E-214 and loses my work!"
+      },
+      "valid": true
+    }
+  ],
+  "summary": {
+    "accuracy": 0.55,
+    "completion_tokens": 233,
+    "correct": 11,
+    "dataset": "fixtures\\val200_eval.jsonl",
+    "deterministic_coverage": 4,
+    "errors": 0,
+    "fallback_rate": 0.0,
+    "false_deterministic": 0,
+    "labeled": 20,
+    "median_ms": 590.3474,
+    "model_calls": 16,
+    "n": 20,
+    "ok": 20,
+    "p95_ms": 661.6919,
+    "prompt_tokens": 2284,
+    "valid": 20,
+    "workflow": "classify_ticket"
+  }
+}

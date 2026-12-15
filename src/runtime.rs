@@ -75,27 +75,44 @@ pub fn execute(
     let start = Instant::now();
     let run_id = new_run_id();
     let started_at = now_iso();
-    let timeout_ms: u64 = graph
-        .budget
-        .timeout_secs
-        .map(|s| s * 1000)
-        .unwrap_or(120_000);
-    let max_concurrency = graph.budget.max_concurrency.unwrap_or(4).max(1);
-    let max_model_calls = graph.budget.max_model_calls.unwrap_or(i64::MAX);
-    let max_out_tokens = graph.budget.max_output_tokens.unwrap_or(i64::MAX);
 
     // --- Cognitive JIT guard check (if specialized artifact supplied) ---
+    // `graph` is the dynamic (guard-fallback) graph. When a specialized artifact
+    // is supplied and every guard holds, its compiled graph is used; on any guard
+    // failure execution actually runs the dynamic graph (not just a fallback flag).
     let mut fallback = false;
     let mut fallback_reason: Option<String> = None;
+    let mut guarded_graph: Option<crate::ir::AirGraph> = None;
     if let Some(spec) = &cfg.specialized {
         match spec.check_guards(input_json, prog) {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some(g) = &spec.graph {
+                    if g.workflow == graph.workflow {
+                        guarded_graph = Some(g.clone());
+                    } else {
+                        fallback = true;
+                        fallback_reason = Some(format!(
+                            "specialized guard failed: artifact graph workflow '{}' does not match '{}'",
+                            g.workflow, graph.workflow
+                        ));
+                    }
+                }
+            }
             Err(why) => {
                 fallback = true;
                 fallback_reason = Some(format!("specialized guard failed: {}", why));
             }
         }
     }
+    let graph: &AirGraph = guarded_graph.as_ref().unwrap_or(graph);
+    let timeout_ms: u64 = graph
+        .budget
+        .timeout_secs
+        .map(|s| (s * 1000.0).ceil().max(1.0) as u64)
+        .unwrap_or(120_000);
+    let max_concurrency = graph.budget.max_concurrency.unwrap_or(4).max(1);
+    let max_model_calls = graph.budget.max_model_calls.unwrap_or(i64::MAX);
+    let max_out_tokens = graph.budget.max_output_tokens.unwrap_or(i64::MAX);
 
     // Durable execution: load checkpoint (completed nodes are skipped on resume,
     // so completed side effects such as `act` are never repeated).
@@ -228,13 +245,37 @@ pub fn execute(
                 }
                 NodeKind::LearnedInfer => {
                     let t0 = Instant::now();
-                    let (v, used_fallback) = execute_learned(
+                    let (v, used_fallback, lpt, lct, prof) = execute_learned(
                         node,
                         &env,
                         prog,
                         cfg.force_mock,
                         graph.budget.max_output_tokens,
                     )?;
+                    if used_fallback {
+                        if model_calls + 1 > max_model_calls {
+                            failed = Some(format!(
+                                "budget exceeded: max_model_calls={} would be exceeded",
+                                max_model_calls
+                            ));
+                            break 'outer;
+                        }
+                        model_calls += 1;
+                        if let Some(x) = lpt {
+                            prompt_tokens = Some(prompt_tokens.unwrap_or(0) + x);
+                        }
+                        if let Some(x) = lct {
+                            completion_tokens = Some(completion_tokens.unwrap_or(0) + x);
+                        }
+                        if completion_tokens.unwrap_or(0) > max_out_tokens {
+                            failed = Some(format!(
+                                "budget exceeded: max_output_tokens={} exceeded (used {})",
+                                max_out_tokens,
+                                completion_tokens.unwrap_or(0)
+                            ));
+                            break 'outer;
+                        }
+                    }
                     if let Some(var) = &node.var {
                         env.insert(var.clone(), v.clone());
                     }
@@ -248,12 +289,18 @@ pub fn execute(
                         node,
                         &v,
                         t0.elapsed().as_secs_f64() * 1000.0,
-                        None,
-                        None,
+                        lpt,
+                        lct,
                         status,
                         None,
                         cfg,
                     ));
+                    if let Some(prof) = prof {
+                        total_repair_attempts += prof.repair_attempts;
+                        if let Some(t) = node_traces.last_mut() {
+                            apply_profile(t, &prof, &mut profile_totals);
+                        }
+                    }
                 }
                 NodeKind::Compute | NodeKind::Constant => {
                     if let Some(e) = &node.expr {
@@ -381,6 +428,20 @@ pub fn execute(
             }
             let chunk_size = max_concurrency.max(1).min(governor_limit());
             for chunk in heavy.chunks(chunk_size) {
+                if start.elapsed().as_millis() as u64 > timeout_ms {
+                    failed = Some(format!(
+                        "workflow timeout after {}ms budget exceeded",
+                        timeout_ms
+                    ));
+                    break;
+                }
+                if model_calls + chunk.len() as i64 > max_model_calls {
+                    failed = Some(format!(
+                        "budget exceeded: max_model_calls={} would be exceeded",
+                        max_model_calls
+                    ));
+                    break;
+                }
                 if first_heavy_ms.is_none() {
                     first_heavy_ms = Some(start.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -423,14 +484,6 @@ pub fn execute(
                         Ok((v, pt, ct, prof, dur)) => {
                             governor_observe(dur);
                             total_repair_attempts += prof.repair_attempts;
-                            *profile_totals.entry("prompt_ms".into()).or_insert(0.0) +=
-                                prof.prompt_ms;
-                            *profile_totals.entry("schema_ms".into()).or_insert(0.0) +=
-                                prof.schema_ms;
-                            *profile_totals.entry("ttft_ms".into()).or_insert(0.0) += prof.ttft_ms;
-                            *profile_totals.entry("gen_ms".into()).or_insert(0.0) += prof.gen_ms;
-                            *profile_totals.entry("validation_ms".into()).or_insert(0.0) +=
-                                prof.validation_ms;
                             model_calls += 1;
                             if let Some(x) = pt {
                                 prompt_tokens = Some(prompt_tokens.unwrap_or(0) + x);
@@ -453,21 +506,7 @@ pub fn execute(
                             node_traces
                                 .push(mk_trace(node, &v, dur, pt, ct, "executed", None, cfg));
                             if let Some(t) = node_traces.last_mut() {
-                                t.prompt_ms = prof.prompt_ms;
-                                t.schema_ms = prof.schema_ms;
-                                t.ttft_ms = prof.ttft_ms;
-                                t.gen_ms = prof.gen_ms;
-                                t.validation_ms = prof.validation_ms;
-                                t.repair_attempts = prof.repair_attempts;
-                                t.escalations = prof.escalations;
-                                t.cache_hit = prof.cache_hit;
-                                t.model_id = prof.model_id.clone();
-                                t.prompt_version = prof.prompt_version.clone();
-                                t.schema_version = prof.schema_version.clone();
-                                t.schema_valid = prof.schema_valid;
-                                if prof.cache_hit {
-                                    t.cache_status = "hit".to_string();
-                                }
+                                apply_profile(t, &prof, &mut profile_totals);
                             }
                         }
                         Err(e) => {
@@ -542,7 +581,7 @@ pub fn execute(
     let trace = RunTrace {
         run_id: run_id.clone(),
         workflow: graph.workflow.clone(),
-        workflow_version: "0.5.0".into(),
+        workflow_version: crate::VERSION.into(),
         started_at,
         duration_ms,
         success,
@@ -572,6 +611,30 @@ pub fn execute(
                 checkpoint_path: checkpoint_path.clone(),
             })
         }
+    }
+}
+
+/// Copy profiling fields into a trace and accumulate stage totals.
+fn apply_profile(t: &mut NodeTrace, prof: &NodeProfile, totals: &mut BTreeMap<String, f64>) {
+    *totals.entry("prompt_ms".into()).or_insert(0.0) += prof.prompt_ms;
+    *totals.entry("schema_ms".into()).or_insert(0.0) += prof.schema_ms;
+    *totals.entry("ttft_ms".into()).or_insert(0.0) += prof.ttft_ms;
+    *totals.entry("gen_ms".into()).or_insert(0.0) += prof.gen_ms;
+    *totals.entry("validation_ms".into()).or_insert(0.0) += prof.validation_ms;
+    t.prompt_ms = prof.prompt_ms;
+    t.schema_ms = prof.schema_ms;
+    t.ttft_ms = prof.ttft_ms;
+    t.gen_ms = prof.gen_ms;
+    t.validation_ms = prof.validation_ms;
+    t.repair_attempts = prof.repair_attempts;
+    t.escalations = prof.escalations;
+    t.cache_hit = prof.cache_hit;
+    t.model_id = prof.model_id.clone();
+    t.prompt_version = prof.prompt_version.clone();
+    t.schema_version = prof.schema_version.clone();
+    t.schema_valid = prof.schema_valid;
+    if prof.cache_hit {
+        t.cache_status = "hit".to_string();
     }
 }
 
@@ -760,9 +823,16 @@ fn pure_global_cache() -> &'static std::sync::Mutex<HashMap<String, Value>> {
 }
 
 pub fn tokenize_words(text: &str) -> std::collections::BTreeSet<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "was", "with", "this", "that", "you", "your", "are", "for", "not", "but",
+        "all", "any", "can", "have", "has", "had", "will", "would", "there", "here", "what",
+        "when", "where", "which", "who", "how", "why", "been", "were", "they", "them", "then",
+        "than", "too", "very", "just", "from", "into", "over", "under", "after", "before", "about",
+        "because", "should", "could", "please",
+    ];
     text.to_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| w.len() >= 3)
+        .filter(|w| w.len() >= 3 && !STOP.contains(w))
         .map(|w| w.to_string())
         .collect()
 }
@@ -777,7 +847,7 @@ fn execute_learned(
     prog: &Program,
     force_mock: bool,
     budget_max_out: Option<i64>,
-) -> Result<(Value, bool), String> {
+) -> Result<(Value, bool, Option<i64>, Option<i64>, Option<NodeProfile>), String> {
     let rules = node
         .learned_rules
         .clone()
@@ -850,10 +920,16 @@ fn execute_learned(
         })
         .collect();
     scored.sort_by(|a, b| b.1.cmp(&a.1));
-    let confident =
-        context_ok && scored.len() >= 2 && scored[0].1 >= 1 && scored[0].1 > scored[1].1;
+    let tau: i64 = rules.get("tau").and_then(|v| v.as_i64()).unwrap_or(1);
+    let (top_class, top_score) = match scored.first() {
+        Some((c, s)) => (c.clone(), *s),
+        None => (String::new(), 0),
+    };
+    let second_score = scored.get(1).map(|x| x.1).unwrap_or(0);
+    let margin: i64 = top_score as i64 - second_score as i64;
+    let confident = context_ok && top_score >= 1 && margin >= tau;
     if confident {
-        let best = scored[0].0.clone();
+        let best = top_class;
         let normalized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let summary = if normalized.is_empty() {
             "n/a".to_string()
@@ -886,14 +962,15 @@ fn execute_learned(
             None => true,
         };
         if schema_ok {
-            return Ok((candidate, false));
+            return Ok((candidate, false, None, None, None));
         }
     }
     // Fallback: original provider inference (same node, kind flipped to Infer).
+    // Per-node max_output_tokens is carried on the node and honored by execute_heavy.
     let mut fallback_node = node.clone();
     fallback_node.kind = NodeKind::Infer;
-    let (v, _, _, _) = execute_heavy(&fallback_node, env, prog, force_mock, budget_max_out)?;
-    Ok((v, true))
+    let (v, pt, ct, prof) = execute_heavy(&fallback_node, env, prog, force_mock, budget_max_out)?;
+    Ok((v, true, pt, ct, Some(prof)))
 }
 
 #[allow(clippy::type_complexity)]
@@ -915,6 +992,8 @@ fn execute_heavy(
             let schema = prog.schema(&schema_name);
             let instruction = node.instruction.clone().unwrap_or_default();
             let temp = node.temperature.unwrap_or(0.0);
+            // Per-node cap overrides the workflow-wide cap for this call only.
+            let call_max_out = node.max_output_tokens.or(budget_max_out);
             let disable_repair = std::env::var("ASTER_DISABLE_REPAIR")
                 .map(|v| v == "1")
                 .unwrap_or(false);
@@ -930,7 +1009,7 @@ fn execute_heavy(
                 // Exact inference cache (opt-in): key covers provider/model, instruction,
                 // input, schema and sampling config. Cached values were validated before storing.
                 let cache_key = hash_value(
-                    &serde_json::json!({"provider": pname, "model": provider.name(), "instruction": instruction, "input": input_val.to_json(), "schema": schema_name, "temp": temp, "max_out": budget_max_out}),
+                    &serde_json::json!({"provider": pname, "model": provider.name(), "instruction": instruction, "input": input_val.to_json(), "schema": schema_name, "temp": temp, "max_out": call_max_out}),
                 );
                 if inference_cache_enabled() {
                     if let Some((v, pt, ct)) = inference_cache_get(&cache_key) {
@@ -955,7 +1034,7 @@ fn execute_heavy(
                         &input_val,
                         schema,
                         temp,
-                        budget_max_out,
+                        call_max_out,
                     ) {
                         Ok(c) => c,
                         Err(e) => {
@@ -1065,13 +1144,13 @@ fn execute_heavy(
                 schema_version: None,
                 schema_valid: None,
             };
-            if !node.choices.contains(&c.value.as_text()) && !c.value.as_text().is_empty() {
-                // provider returned free text; constrain to choices if possible
-                return Ok((
-                    Value::Text(node.choices.first().cloned().unwrap_or_default()),
-                    c.prompt_tokens,
-                    c.completion_tokens,
-                    prof,
+            // A decide output outside the declared choices is an error, never a silent
+            // coercion to the first choice (that would corrupt control flow).
+            if !node.choices.iter().any(|ch| ch == &c.value.as_text()) {
+                return Err(format!(
+                    "decide output '{}' is not one of the declared choices {:?}",
+                    c.value.as_text(),
+                    node.choices
                 ));
             }
             Ok((c.value, c.prompt_tokens, c.completion_tokens, prof))

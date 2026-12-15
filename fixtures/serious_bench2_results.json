@@ -1,0 +1,128 @@
+{
+  "preset_margin": 0.05,
+  "optimize_ms": 236,
+  "collect_ms": null,
+  "graph_kinds": [
+    "Input",
+    "Compute",
+    "LearnedInfer",
+    "Verify",
+    "Return"
+  ],
+  "certified_rules": true,
+  "rules_summary": {
+    "trained_on": 169,
+    "tau": 1,
+    "ucb95": 0.010137827810691226,
+    "calib_accepted": 294,
+    "calib_errors": 0,
+    "risk_target": 0.05
+  },
+  "arms": {
+    "RAW_PLAIN": {
+      "n": 243,
+      "valid": 236,
+      "correct": 117,
+      "correct_pct": 48.1,
+      "errors": 0,
+      "model_calls": 243,
+      "prompt_tokens": 34777,
+      "completion_tokens": 3527,
+      "avg_ms": 1095,
+      "median_ms": 1082,
+      "p95_ms": 1542,
+      "deterministic_coverage": 0,
+      "false_deterministic": 0
+    },
+    "RAW_GRAMMAR": {
+      "n": 243,
+      "valid": 243,
+      "correct": 121,
+      "correct_pct": 49.8,
+      "errors": 0,
+      "model_calls": 243,
+      "prompt_tokens": 34777,
+      "completion_tokens": 3584,
+      "avg_ms": 1122,
+      "median_ms": 1077,
+      "p95_ms": 1678,
+      "deterministic_coverage": 0,
+      "false_deterministic": 0
+    },
+    "ASTER_JIT_OFF": {
+      "n": 243,
+      "valid": 243,
+      "correct": 119,
+      "correct_pct": 49.0,
+      "errors": 0,
+      "model_calls": 243,
+      "prompt_tokens": 34777,
+      "completion_tokens": 3584,
+      "avg_ms": 1197,
+      "median_ms": 1154,
+      "p95_ms": 1685,
+      "deterministic_coverage": 0,
+      "false_deterministic": 0
+    },
+    "ASTER_JIT_ON": {
+      "n": 243,
+      "valid": 243,
+      "correct": 123,
+      "correct_pct": 50.6,
+      "errors": 0,
+      "model_calls": 224,
+      "prompt_tokens": 32030,
+      "completion_tokens": 3309,
+      "avg_ms": 1085,
+      "median_ms": 1075,
+      "p95_ms": 1631,
+      "deterministic_coverage": 19,
+      "false_deterministic": 0
+    }
+  },
+  "verdict_vs_preset_margin": "PASS: JIT-on 50.6% vs JIT-off 49.0% (loss -1.6pts vs preset 5pts)",
+  "mcnemar_jit_on_vs_off": {
+    "both_correct": 119,
+    "only_first": 4,
+    "only_second": 0,
+    "both_incorrect": 120,
+    "exact_p_two_sided": 0.125
+  },
+  "mcnemar_grammar_vs_aster_off": {
+    "both_correct": 119,
+    "only_first": 2,
+    "only_second": 0,
+    "both_incorrect": 122,
+    "exact_p_two_sided": 0.5
+  },
+  "economics": {
+    "learning_cost_ms": 412236,
+    "collection_ms_included": 412000,
+    "per_request_saving_median_ms": 79,
+    "per_request_saving_mean_ms": 112,
+    "break_even_requests_median_ms": 5218.2,
+    "break_even_requests_mean_ms": 3680.7,
+    "tokens_avoided_per_1000_requests_measured": 12436.2,
+    "net_benefit_ms_by_N_median": {
+      "10": -411446,
+      "50": -408286,
+      "100": -404336,
+      "500": -372736,
+      "1000": -333236,
+      "5000": -17236,
+      "10000": 377764
+    },
+    "net_benefit_ms_by_N_mean": {
+      "10": -411116,
+      "50": -406636,
+      "100": -401036,
+      "500": -356236,
+      "1000": -300236,
+      "5000": 147764,
+      "10000": 707764
+    }
+  },
+  "collection_reused": true,
+  "full_collection_ms": 412000,
+  "economics_note": "Original run reused training traces via BENCH_TRAIN_DIR so its measured collect_ms was 0; full-collection economics below use the measured ~412 s cost of collecting the 300 real llama-server training traces. Median saving is the conservative per-request figure; mean saving uses measured arm means. Tokens avoided are the directly measured total token delta."
+}

@@ -176,11 +176,24 @@ workflow classify_ticket(email: Text) -> Ticket {
 
 #[test]
 fn learn_rules_requires_verified_traces() {
-    use aster_lib::jit::{learn_rules, wilson_lower};
+    use aster_lib::jit::{clopper_pearson_upper, learn_rules, wilson_lower};
     use aster_lib::trace::{NodeTrace, RunTrace};
     assert!(wilson_lower(0, 10) == 0.0);
     assert!(wilson_lower(19, 20) > 0.7 && wilson_lower(19, 20) < 1.0);
     assert!(wilson_lower(5, 10) < 0.5);
+    // Clopper–Pearson one-sided 95% upper bounds: 0/100 -> ~0.0295; 6/55 -> ~0.21
+    let u0 = clopper_pearson_upper(0, 100, 0.95);
+    assert!((u0 - 0.0295).abs() < 0.002, "CP(0,100)={}", u0);
+    let u6 = clopper_pearson_upper(6, 55, 0.95);
+    assert!(u6 > 0.15 && u6 < 0.25, "CP(6,55)={}", u6);
+    assert!(
+        clopper_pearson_upper(2, 200, 0.95) <= 0.05,
+        "2/200 should certify at 5%"
+    );
+    assert!(
+        clopper_pearson_upper(6, 55, 0.95) > 0.05,
+        "previous JIT error rate must NOT certify at 5%"
+    );
     let src = r#"
 provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
 enum Category { billing technical account general }
@@ -556,4 +569,374 @@ workflow classify_ticket(email: Text) -> Ticket {
     assert!(validate_against_schema(&empty, &sc, &enums).is_err());
     let good = V::from_json(&serde_json::json!({"category": "billing", "summary": "x"}));
     assert!(validate_against_schema(&good, &sc, &enums).is_ok());
+}
+
+#[test]
+fn guards_pass_uses_specialized_graph_and_failure_runs_dynamic_graph() {
+    use aster_lib::ast::Expr;
+    use aster_lib::ir::NodeKind;
+    use aster_lib::jit::SpecializedWorkflow;
+    let p = parse(TICKET).unwrap();
+    let w = p.workflow(None).unwrap();
+    let g = lower(&p, w);
+    let input = serde_json::json!({"email": "urgent billing invoice wrong"});
+    let base_cfg = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
+    };
+    let base = execute(&p, &g, &input, &base_cfg).unwrap();
+
+    // Artifact graph returns a sentinel instead of the workflow result, so we can
+    // tell unambiguously which graph actually executed.
+    let mut poisoned = g.clone();
+    for n in poisoned.nodes.iter_mut() {
+        if n.kind == NodeKind::Return {
+            n.expr = Some(Expr::Text("SPECIALIZED_GRAPH_RAN".into()));
+        }
+    }
+    let mk_spec = |wf: &str| SpecializedWorkflow {
+        workflow: wf.into(),
+        version: "test".into(),
+        source_traces: 2,
+        stable_nodes: vec![],
+        varying_inputs: vec![],
+        guards: vec![],
+        contains_side_effects: false,
+        created_at: "unix:1".into(),
+        validation: Default::default(),
+        graph: Some(poisoned.clone()),
+    };
+
+    // Guards hold -> specialized graph executes.
+    let spec_ok = mk_spec("classify_ticket");
+    assert!(spec_ok.check_guards(&input, &p).is_ok());
+    let cfg_ok = RuntimeConfig {
+        specialized: Some(spec_ok),
+        ..base_cfg_like()
+    };
+    let out_ok = execute(&p, &g, &input, &cfg_ok).unwrap();
+    assert!(!out_ok.fallback);
+    assert_eq!(
+        out_ok.value.to_json(),
+        serde_json::json!("SPECIALIZED_GRAPH_RAN")
+    );
+
+    // Guards fail (artifact refers to a missing workflow) -> the dynamic graph must
+    // execute (not the artifact graph), with fallback flagged and reason recorded.
+    let spec_bad = mk_spec("missing_workflow");
+    assert!(spec_bad.check_guards(&input, &p).is_err());
+    let cfg_bad = RuntimeConfig {
+        specialized: Some(spec_bad),
+        ..base_cfg_like()
+    };
+    let out_bad = execute(&p, &g, &input, &cfg_bad).unwrap();
+    assert!(out_bad.fallback);
+    assert!(out_bad
+        .fallback_reason
+        .as_deref()
+        .unwrap_or("")
+        .contains("guard failed"));
+    assert_eq!(out_bad.value.to_json(), base.value.to_json());
+
+    // Single-unknown-field objects resolve like runtime input_value_for_param, so
+    // type compatibility is enforced (an arbitrary non-scalar field is not Text).
+    let spec = mk_spec("classify_ticket");
+    assert!(spec
+        .check_guards(&serde_json::json!({"weird": [1, 2]}), &p)
+        .is_err());
+    assert!(spec
+        .check_guards(&serde_json::json!({"weird": "text"}), &p)
+        .is_ok());
+}
+
+fn base_cfg_like() -> RuntimeConfig {
+    RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
+    }
+}
+
+#[test]
+fn learned_infer_empty_keywords_falls_back_without_panic() {
+    use aster_lib::ir::NodeKind;
+    use aster_lib::jit::SpecializedWorkflow;
+    let p = parse(TICKET).unwrap();
+    let w = p.workflow(None).unwrap();
+    let g = lower(&p, w);
+    let mut sg = g.clone();
+    let mut replaced = 0;
+    for n in sg.nodes.iter_mut() {
+        if n.kind == NodeKind::Infer {
+            n.kind = NodeKind::LearnedInfer;
+            n.learned_rules = Some(serde_json::json!({
+                "keywords": {},
+                "enum_field": "category",
+                "tau": 1
+            }));
+            replaced += 1;
+        }
+    }
+    assert_eq!(replaced, 1);
+    let spec = SpecializedWorkflow {
+        workflow: "classify_ticket".into(),
+        version: "test".into(),
+        source_traces: 2,
+        stable_nodes: vec![],
+        varying_inputs: vec![],
+        guards: vec![],
+        contains_side_effects: false,
+        created_at: "unix:1".into(),
+        validation: Default::default(),
+        graph: Some(sg),
+    };
+    let cfg = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: Some(spec),
+        checkpoint_dir: None,
+        resume_from: None,
+    };
+    let out = execute(
+        &p,
+        &g,
+        &serde_json::json!({"email": "urgent billing invoice"}),
+        &cfg,
+    )
+    .expect("empty keyword map must fall back to live inference, not panic");
+    assert!(
+        !out.fallback,
+        "guards held; runtime guard-fallback flag stays false"
+    );
+    assert_eq!(out.value.to_json()["category"], "billing");
+    assert_eq!(out.model_calls, 1, "one live fallback inference");
+    assert!(
+        out.trace
+            .nodes
+            .iter()
+            .any(|n| n.kind == "LearnedInfer" && n.cache_status == "fallback-infer"),
+        "{:?}",
+        out.trace.nodes
+    );
+}
+
+#[test]
+fn decide_output_outside_choices_is_error_not_coerced() {
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+workflow route(email: Text) -> Text {
+    let c = decide local { input: email choices: [] }
+    return c
+}
+"#;
+    let p = parse(src).unwrap();
+    let w = p.workflow(None).unwrap();
+    let g = lower(&p, w);
+    let cfg = RuntimeConfig {
+        force_mock: true,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
+    };
+    let err = match execute(&p, &g, &serde_json::json!({"email": "hi"}), &cfg) {
+        Ok(_) => panic!("invalid decide output must be an error, not coerced"),
+        Err(e) => e,
+    };
+    assert!(
+        err.contains("not one of the declared choices"),
+        "expected decide choice rejection, got: {}",
+        err
+    );
+}
+
+#[test]
+fn subsecond_timeout_and_per_infer_max_tokens_roundtrip() {
+    use aster_lib::ir::NodeKind;
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema Ticket { category: Text priority: Int summary: Text }
+workflow classify_ticket(email: Text) -> Ticket {
+    budget { timeout: 500ms max_output_tokens: 512 }
+    let ticket = infer local {
+        input: email
+        instruction: "Classify."
+        output: Ticket
+        temperature: 0.0
+        max_output_tokens: 77
+    }
+    return ticket
+}
+"#;
+    let p = parse(src).unwrap();
+    let diags = check_program(&p);
+    assert!(
+        diags.iter().all(|d| !d.is_error),
+        "{:?}",
+        diags.iter().map(|d| d.render()).collect::<Vec<_>>()
+    );
+    let budget_of = |prog: &aster_lib::ast::Program| -> aster_lib::ast::Budget {
+        prog.workflows[0]
+            .stmts
+            .iter()
+            .find_map(|s| match &s.kind {
+                aster_lib::ast::StmtKind::Budget(b) => Some(b.clone()),
+                _ => None,
+            })
+            .expect("budget statement")
+    };
+    assert_eq!(budget_of(&p).timeout_secs, Some(0.5));
+    let f = p.format();
+    assert!(f.contains("timeout: 500ms"), "{}", f);
+    assert!(f.contains("max_output_tokens: 77"), "{}", f);
+    let p2 = parse(&f).unwrap();
+    assert_eq!(budget_of(&p2).timeout_secs, Some(0.5));
+    let g = lower(&p, p.workflow(None).unwrap());
+    assert_eq!(g.budget.timeout_secs, Some(0.5));
+    let infer = g.nodes.iter().find(|n| n.kind == NodeKind::Infer).unwrap();
+    assert_eq!(infer.max_output_tokens, Some(77));
+    // Whole-second timeouts still render as integer seconds.
+    let src2 = src.replace("timeout: 500ms", "timeout: 2s");
+    let f2 = parse(&src2).unwrap().format();
+    assert!(f2.contains("timeout: 2s"), "{}", f2);
+    assert!(!f2.contains("2000ms"), "{}", f2);
+}
+
+#[test]
+fn trace_store_ephemeral_isolated_and_deterministic_tie_order() {
+    use aster_lib::trace::TraceStore;
+    let s1 = TraceStore::in_memory().unwrap();
+    let s2 = TraceStore::in_memory().unwrap();
+    assert_ne!(
+        s1.db_path, s2.db_path,
+        "ephemeral stores must not share files"
+    );
+    assert!(s2.list(10).unwrap().is_empty());
+    let mk = |id: &str| RunTrace {
+        run_id: id.into(),
+        workflow: "w".into(),
+        workflow_version: "0".into(),
+        started_at: "unix:100".into(),
+        duration_ms: 1.0,
+        success: true,
+        model_calls: 0,
+        prompt_tokens: None,
+        completion_tokens: None,
+        fallback: false,
+        fallback_reason: None,
+        nodes: vec![],
+        result_hash: "x".into(),
+    };
+    s1.record(&mk("a")).unwrap();
+    s1.record(&mk("b")).unwrap();
+    let ids: Vec<String> = s1.list(10).unwrap().into_iter().map(|t| t.run_id).collect();
+    assert_eq!(ids, vec!["b".to_string(), "a".to_string()]);
+}
+
+#[test]
+fn cli_eval_and_lsp_smoke() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let bin = env!("CARGO_BIN_EXE_aster");
+    let dir = std::env::temp_dir().join(format!(
+        "aster-cli-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("t.ast");
+    std::fs::write(&src, TICKET.trim_start()).unwrap();
+    let data = dir.join("d.jsonl");
+    std::fs::write(
+        &data,
+        concat!(
+            "{\"input\":{\"email\":\"urgent billing invoice\"},\"label\":\"billing\"}\n",
+            "{\"input\":{\"email\":\"app crashes error bug\"},\"label\":\"technical\"}\n",
+            "{\"input\":{\"email\":\"password reset locked account\"},\"expected\":{\"category\":\"account\"}}\n"
+        ),
+    )
+    .unwrap();
+    let out_path = dir.join("out.json");
+    let o = Command::new(bin)
+        .args([
+            "eval",
+            src.to_str().unwrap(),
+            "--dataset",
+            data.to_str().unwrap(),
+            "--mock",
+            "--out",
+            out_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "eval failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
+    assert_eq!(doc["summary"]["n"], 3);
+    assert_eq!(doc["summary"]["labeled"], 3);
+    assert_eq!(doc["summary"]["errors"], 0);
+    assert!(doc["summary"]["accuracy"].as_f64().unwrap_or(0.0) >= 1.0);
+    assert_eq!(doc["rows"].as_array().unwrap().len(), 3);
+
+    // LSP: initialize + didOpen (diagnostics) + shutdown/exit over stdio.
+    let mut child = Command::new(bin)
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let send = |stdin: &mut std::process::ChildStdin, v: serde_json::Value| {
+        let body = v.to_string();
+        write!(stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+        stdin.flush().unwrap();
+    };
+    send(
+        &mut stdin,
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+    );
+    send(
+        &mut stdin,
+        serde_json::json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    );
+    send(
+        &mut stdin,
+        serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///broken.ast","languageId":"aster","version":1,"text":"workflow w("}}}),
+    );
+    send(
+        &mut stdin,
+        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
+    );
+    send(
+        &mut stdin,
+        serde_json::json!({"jsonrpc":"2.0","method":"exit","params":null}),
+    );
+    drop(stdin);
+    let mut buf = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut buf)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "lsp exited with {:?}", status);
+    assert!(buf.contains("aster-lsp"), "{}", buf);
+    assert!(buf.contains("textDocument/publishDiagnostics"), "{}", buf);
+    assert!(buf.contains(aster_lib::VERSION), "{}", buf);
+    let _ = std::fs::remove_dir_all(&dir);
 }

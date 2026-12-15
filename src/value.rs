@@ -202,7 +202,9 @@ pub fn eval_binop(l: &Value, op: &str, r: &Value) -> Value {
         "+" => {
             if let (Some(a), Some(b)) = (l.as_i64(), r.as_i64()) {
                 if matches!(l, Value::Float(_)) || matches!(r, Value::Float(_)) {
-                    return Value::Float(l.as_f64().unwrap() + r.as_f64().unwrap());
+                    return Value::Float(
+                        l.as_f64().unwrap_or(a as f64) + r.as_f64().unwrap_or(b as f64),
+                    );
                 }
                 return Value::Int(a + b);
             }

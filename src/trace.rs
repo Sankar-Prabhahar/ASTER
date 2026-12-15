@@ -103,6 +103,14 @@ pub fn new_run_id() -> String {
 pub struct TraceStore {
     pub db_path: PathBuf,
     conn: std::sync::Mutex<Connection>,
+    ephemeral_dir: Option<PathBuf>,
+}
+impl Drop for TraceStore {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.ephemeral_dir {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }
 impl TraceStore {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -113,12 +121,27 @@ impl TraceStore {
         Ok(Self {
             db_path,
             conn: std::sync::Mutex::new(conn),
+            ephemeral_dir: None,
         })
     }
+    /// Isolated ephemeral store: unique temp dir per instance (safe under parallel
+    /// tests/processes), removed on drop.
     pub fn in_memory() -> Result<Self> {
-        let dir = std::env::temp_dir().join("aster-traces-mem");
-        std::fs::create_dir_all(&dir)?;
-        Self::open(&dir)
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "aster-traces-mem-{}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
+            n
+        ));
+        let mut store = Self::open(&dir)?;
+        store.ephemeral_dir = Some(dir);
+        Ok(store)
     }
     pub fn record(&self, t: &RunTrace) -> Result<()> {
         let conn = self.conn.lock().unwrap();
@@ -142,8 +165,10 @@ impl TraceStore {
     }
     pub fn list(&self, limit: usize) -> Result<Vec<RunTrace>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt =
-            conn.prepare("SELECT trace_json FROM runs ORDER BY started_at DESC LIMIT ?1")?;
+        // rowid tie-break: started_at has 1-second resolution, so same-second runs
+        // would otherwise come back in nondeterministic order.
+        let mut stmt = conn
+            .prepare("SELECT trace_json FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")?;
         let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
         for r in rows {

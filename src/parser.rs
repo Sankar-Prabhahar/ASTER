@@ -271,10 +271,14 @@ impl Parser {
                     if unit != "s" && unit != "ms" {
                         return self.err("PARSE006", "timeout unit must be s or ms");
                     }
+                    if v <= 0 {
+                        return self.err("PARSE009", "timeout must be positive");
+                    }
+                    // Keep sub-second precision: `timeout: 500ms` must not truncate to 0.
                     b.timeout_secs = Some(if unit == "ms" {
-                        (v as u64).max(1) / 1000
+                        v as f64 / 1000.0
                     } else {
-                        v as u64
+                        v as f64
                     });
                 }
                 _ => return self.err("PARSE007", &format!("unknown budget field '{}'", f)),

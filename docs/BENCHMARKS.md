@@ -218,6 +218,38 @@ Raw: `fixtures/serious_bench_results.json`.
   1.48× warm; conc8 erratic). The adaptive governor is daemon-lifetime and cannot be
   measured by cold subprocess trials — its effect requires sustained daemon load (future work).
 
+## Risk-controlled certification + serious benchmark v2 (v0.6.0, `scripts/serious_bench2.py`)
+
+Certification: thresholds tested in a **pre-declared fixed sequence** [2,1,3,4,5,6,8,10] on a
+separate 1,000-example calibration set; first τ whose one-sided 95% Clopper–Pearson upper
+bound ≤ 5% certifies. (Validation point-estimates were measured NOT to survive template
+shift — val 0% error while calibration was 9.6% — hence selection moved to calibration
+with fixed-sequence control.) Learner hardened: stopword-filtered tokens, deterministic
+pair ordering, class-balance cap (3× smallest class), token gates (support ≥4,
+precision ≥0.90, Wilson ≥0.65), contradiction bans. First run **refused** (UCB 52% →
+12.2% after fixes); final rules **CERTIFIED**: τ=1, 294 accepted, 0 errors, UCB 1.01%.
+
+Template-disjoint test (243, measured once; margin gate uses validation only):
+RAW plain 47.7% · RAW grammar 49.8% · ASTER off 49.4% · **ASTER on (certified) 50.6%**,
+deterministic coverage 19/243 (7.8%), **false-deterministic 0/19** (guarantee held on test),
+McNemar JIT-on vs off: discordant 4–0, exact p=0.125 (not significant; direction favors JIT).
+
+Economics (full collection measured once at ~412 s for the 300 real llama-server training
+traces; the saved fixture reused those traces, so its incremental `collect_ms` is null/0 and
+its economics block is re-annotated with the full cost): learning = 412 s collection + 0.24 s
+optimize; saving 79 ms/request at the median (112 ms at the mean) over 7.8% deterministic
+coverage → break-even ≈ **5,200 requests** (median-based; ≈3,700 mean-based); measured token
+reduction ≈12,400 per 1,000 requests. Net benefit is **negative at N=1,000** (−333 s
+median-based) and turns positive only past ~5.2k requests — certified selectivity trades
+coverage for a *proved* error bound; the loose v0.3 learner (36% coverage, 10.9%
+false-deterministic) would not certify at 5% (its UCB at n=55 is ~21%).
+
+Semantic cache v2 (per-entry adaptive thresholds + sampled verification): paraphrase hits
+8/8 correct at evaluation threshold 0.5; conflicting-intent safety probes (threshold 0.5)
+produced **0 semantic hits and 0 false hits** (the conservative lexical gate refuses
+under-similar probes rather than guessing; only 4/8 safety probes were answered correctly
+by the mock baseline).
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +

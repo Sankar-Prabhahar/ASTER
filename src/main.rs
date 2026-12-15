@@ -18,8 +18,8 @@ use std::time::Instant;
 #[derive(ClapParser)]
 #[command(
     name = "aster",
-    version = "0.5.0",
-    about = "ASTER — AI-native typed workflow language, compiler and Cognitive JIT runtime (v0.1)"
+    version = env!("CARGO_PKG_VERSION"),
+    about = "ASTER — AI-native typed workflow language, compiler and Cognitive JIT runtime"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -95,6 +95,8 @@ enum Cmd {
         #[arg(long)]
         eval: Option<PathBuf>,
         #[arg(long)]
+        calibration: Option<PathBuf>,
+        #[arg(long)]
         out: Option<PathBuf>,
     },
     /// Benchmark baseline vs optimized (mock by default)
@@ -110,12 +112,38 @@ enum Cmd {
     /// Environment / toolchain diagnostics
     Doctor,
     /// Persistent daemon: eliminates per-run process spawn; caches compiled programs.
-    /// HTTP JSON API: GET /health, POST /run {source|file, input, mock?}
+    /// HTTP JSON API: GET /health, GET /stats, POST /run {source|file, input, mock?}
     Serve {
         #[arg(long, default_value = "8787")]
         port: u16,
         #[arg(long)]
         mock: bool,
+    },
+    /// Language Server (LSP over stdio): diagnostics, formatting, hover, completion, symbols
+    Lsp,
+    /// Evaluate a workflow over a JSONL dataset (accuracy, validity, latency, tokens, JIT coverage)
+    Eval {
+        file: PathBuf,
+        #[arg(long)]
+        dataset: PathBuf,
+        #[arg(long)]
+        workflow: Option<String>,
+        /// Field in dataset rows to pass as workflow input (defaults to workflow parameter name)
+        #[arg(long)]
+        input_field: Option<String>,
+        /// Field in dataset rows holding the expected label (default: "label")
+        #[arg(long)]
+        label_field: Option<String>,
+        /// Optional specialized artifact to execute (guards + fallback still apply)
+        #[arg(long)]
+        specialized: Option<PathBuf>,
+        #[arg(long)]
+        mock: bool,
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Write full JSON results (summary + per-row outcomes) to this path
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -198,7 +226,10 @@ fn run(cli: Cli) -> Result<u8> {
             )?;
             std::fs::write(
                 base.join("Cargo.toml"),
-                "[package]\nname = \"aster-project\"\nversion = \"0.5.0\"\nedition = \"2021\"\n",
+                format!(
+                    "[package]\nname = \"aster-project\"\nversion = \"{}\"\nedition = \"2021\"\n",
+                    aster_lib::VERSION
+                ),
             )?;
             println!(
                 "Initialized ASTER project '{}' with examples/main.ast",
@@ -280,11 +311,10 @@ fn run(cli: Cli) -> Result<u8> {
                 None => None,
             };
             let t_lower = Instant::now();
-            // Specialized runs execute the artifact's optimized graph (guards still enforced in execute()).
-            let graph = match &spec {
-                Some(s) if s.graph.is_some() => s.graph.clone().unwrap(),
-                _ => aster_lib::ir::lower(&prog, w),
-            };
+            // Always lower the dynamic graph: execute() selects the specialized
+            // artifact's compiled graph only when all guards hold, and actually
+            // executes this dynamic graph on guard failure (true fallback).
+            let graph = aster_lib::ir::lower(&prog, w);
             let lower_ms = t_lower.elapsed().as_secs_f64() * 1000.0;
             let input_json: serde_json::Value = match input {
                 Some(p) => parse_json_file(&p)?,
@@ -522,7 +552,7 @@ fn run(cli: Cli) -> Result<u8> {
                             let doc = serde_json::json!({
                                 "resourceSpans": [{
                                     "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "aster"}}]},
-                                    "scopeSpans": [{"scope": {"name": "aster.runtime", "version": "0.5.0"}, "spans": spans}],
+                                    "scopeSpans": [{"scope": {"name": "aster.runtime", "version": aster_lib::VERSION}, "spans": spans}],
                                 }],
                             });
                             let text = serde_json::to_string_pretty(&doc)?;
@@ -547,6 +577,7 @@ fn run(cli: Cli) -> Result<u8> {
             file,
             traces,
             eval,
+            calibration,
             out,
         } => {
             let prog = load_program(&file)?;
@@ -561,7 +592,60 @@ fn run(cli: Cli) -> Result<u8> {
             spec.graph = Some(opt_graph);
             // Trace compilation: learn deterministic rules replacing model calls where safe.
             match learn_rules(&prog, w, &all_traces) {
-                Ok(rules) => {
+                Ok(mut rules) => {
+                    // Risk-controlled certification: tune tau on validation (--eval),
+                    // certify error bound on calibration (--calibration) BEFORE embedding.
+                    // Uncertified rules are never embedded — live inference is kept.
+                    if std::env::var("ASTER_JIT_DEBUG_RULES")
+                        .map(|v| v == "1")
+                        .unwrap_or(false)
+                    {
+                        println!(
+                            "DEBUG rules: {}",
+                            serde_json::to_string(&rules).unwrap_or_default()
+                        );
+                    }
+                    let risk_target: f64 = std::env::var("ASTER_JIT_RISK_TARGET")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.05);
+                    let mut certified = false;
+                    match (&eval, &calibration) {
+                        (Some(eval_path), Some(cal_path)) => {
+                            let load_pairs = |path: &PathBuf, is_eval: bool| -> Vec<(String, String)> {
+                                let mut out = Vec::new();
+                                if let Ok(txt) = std::fs::read_to_string(path) {
+                                    for line in txt.lines() {
+                                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                                            let (text, truth) = if is_eval {
+                                                let t = v.get("input").and_then(|i| i.get("email")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                let l = v.get("expected").and_then(|e| e.get("category")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                (t, l)
+                                            } else {
+                                                let t = v.get("email").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                let l = v.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                (t, l)
+                                            };
+                                            if !text.is_empty() && !truth.is_empty() {
+                                                out.push((text, truth));
+                                            }
+                                        }
+                                    }
+                                }
+                                out
+                            };
+                            let val_pairs = load_pairs(eval_path, true);
+                            let calib_pairs = load_pairs(cal_path, false);
+                            match certify_rules(&mut rules, &val_pairs, &calib_pairs, risk_target) {
+                                Ok(msg) => {
+                                    println!("trace compilation certification: {}", msg);
+                                    certified = true;
+                                }
+                                Err(e) => println!("trace compilation REFUSED (risk certification): {}", e),
+                            }
+                        }
+                        _ => println!("trace compilation: no --calibration/--eval supplied — rules uncertified, keeping live inference (supply both for risk-controlled certification)"),
+                    }
                     let schema_name = rules
                         .get("schema")
                         .and_then(|v| v.as_str())
@@ -571,19 +655,21 @@ fn run(cli: Cli) -> Result<u8> {
                         .get("trained_on")
                         .cloned()
                         .unwrap_or(serde_json::json!(0));
-                    if let Some(g) = &mut spec.graph {
-                        let mut replaced = 0usize;
-                        for n in g.nodes.iter_mut() {
-                            if n.kind == aster_lib::ir::NodeKind::Infer
-                                && n.output_schema.as_deref() == Some(schema_name.as_str())
-                            {
-                                n.kind = aster_lib::ir::NodeKind::LearnedInfer;
-                                n.learned_rules = Some(rules.clone());
-                                n.label = format!("{} [trace-compiled]", n.label);
-                                replaced += 1;
+                    if certified {
+                        if let Some(g) = &mut spec.graph {
+                            let mut replaced = 0usize;
+                            for n in g.nodes.iter_mut() {
+                                if n.kind == aster_lib::ir::NodeKind::Infer
+                                    && n.output_schema.as_deref() == Some(schema_name.as_str())
+                                {
+                                    n.kind = aster_lib::ir::NodeKind::LearnedInfer;
+                                    n.learned_rules = Some(rules.clone());
+                                    n.label = format!("{} [trace-compiled]", n.label);
+                                    replaced += 1;
+                                }
                             }
+                            println!("trace compilation: replaced {} infer node(s) with learned deterministic rules (trained_on={})", replaced, trained);
                         }
-                        println!("trace compilation: replaced {} infer node(s) with learned deterministic rules (trained_on={})", replaced, trained);
                     }
                 }
                 Err(e) => {
@@ -604,6 +690,11 @@ fn run(cli: Cli) -> Result<u8> {
                 let mut fb = 0usize;
                 let mut learned_n = 0usize;
                 let mut false_det_n = 0usize;
+                // Validate on the same backend as real runs when configured; a mock
+                // provider here would make correctness/margin gates meaningless.
+                let val_mock = !std::env::var("ASTER_USE_REAL_PROVIDER")
+                    .map(|v| v == "1")
+                    .unwrap_or(false);
                 for line in lines.lines() {
                     let line = line.trim();
                     if line.is_empty() {
@@ -615,7 +706,7 @@ fn run(cli: Cli) -> Result<u8> {
                     total += 1;
                     // baseline
                     let cfg_b = RuntimeConfig {
-                        force_mock: true,
+                        force_mock: val_mock,
                         record_content: false,
                         specialized: None,
                         checkpoint_dir: None,
@@ -636,7 +727,7 @@ fn run(cli: Cli) -> Result<u8> {
                     }
                     // specialized (guarded)
                     let cfg_s = RuntimeConfig {
-                        force_mock: true,
+                        force_mock: val_mock,
                         record_content: false,
                         specialized: Some(spec.clone()),
                         checkpoint_dir: None,
@@ -844,7 +935,7 @@ fn run(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Cmd::Doctor => {
-            println!("ASTER v0.5.0 doctor");
+            println!("ASTER v{} doctor", aster_lib::VERSION);
             println!(
                 "  rustc: {}",
                 std::process::Command::new("rustc")
@@ -904,7 +995,585 @@ fn run(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Cmd::Serve { port, mock } => serve(port, mock),
+        Cmd::Eval {
+            file,
+            dataset,
+            workflow,
+            input_field,
+            label_field,
+            specialized,
+            mock,
+            limit,
+            out,
+        } => cmd_eval(
+            &file,
+            &dataset,
+            workflow.as_deref(),
+            input_field.as_deref(),
+            label_field.as_deref(),
+            specialized.as_deref(),
+            mock,
+            limit,
+            out.as_deref(),
+        ),
+        Cmd::Lsp => cmd_lsp(),
     }
+}
+
+// ---- Dataset evaluation (`aster eval`) ----
+#[allow(clippy::too_many_arguments)]
+fn cmd_eval(
+    file: &Path,
+    dataset: &Path,
+    workflow: Option<&str>,
+    input_field: Option<&str>,
+    label_field: Option<&str>,
+    specialized: Option<&Path>,
+    mock: bool,
+    limit: Option<usize>,
+    out: Option<&Path>,
+) -> Result<u8> {
+    let prog = load_program(file)?;
+    check_or_die(&prog, false)?;
+    let w = prog
+        .workflow(workflow)
+        .ok_or_else(|| anyhow!("workflow not found"))?
+        .clone();
+    let graph = aster_lib::ir::lower(&prog, &w);
+    let spec: Option<SpecializedWorkflow> = match specialized {
+        Some(p) => Some(serde_json::from_str(&std::fs::read_to_string(p)?)?),
+        None => None,
+    };
+    let force_mock = mock
+        || !std::env::var("ASTER_USE_REAL_PROVIDER")
+            .map(|v| v == "1")
+            .unwrap_or(false);
+    let param_name = w
+        .param
+        .as_ref()
+        .map(|(n, _)| n.clone())
+        .unwrap_or_else(|| "value".into());
+    let label_key = label_field.unwrap_or("label");
+    let ret_schema = prog.schema(w.ret.base()).cloned();
+    let enum_field: Option<String> = ret_schema.as_ref().and_then(|sc| {
+        sc.fields
+            .iter()
+            .find(|f| prog.enum_decl(f.ty.base()).is_some())
+            .map(|f| f.name.clone())
+    });
+    // Prediction field: enum field if present, otherwise a conventional label-like
+    // Text field, otherwise a field matching the dataset's label column name.
+    // Without this, object-shaped results are never compared and accuracy is 0.
+    let pred_field: Option<String> = enum_field.clone().or_else(|| {
+        let sc = ret_schema.as_ref()?;
+        let conventional = [
+            "category",
+            "label",
+            "class",
+            "sentiment",
+            "intent",
+            "route",
+            "decision",
+            "answer",
+        ];
+        conventional
+            .iter()
+            .find_map(|name| {
+                sc.fields
+                    .iter()
+                    .find(|f| f.name == *name && f.ty.base() == "Text")
+                    .map(|f| f.name.clone())
+            })
+            .or_else(|| {
+                sc.fields
+                    .iter()
+                    .find(|f| f.name == label_key && f.ty.base() == "Text")
+                    .map(|f| f.name.clone())
+            })
+    });
+    let txt = std::fs::read_to_string(dataset)
+        .with_context(|| format!("cannot read dataset {}", dataset.display()))?;
+    let mut rows_out: Vec<serde_json::Value> = Vec::new();
+    let mut errors = 0usize;
+    let mut valid = 0usize;
+    let mut labeled = 0usize;
+    let mut correct = 0usize;
+    let mut learned_n = 0usize;
+    let mut false_det_n = 0usize;
+    let mut fallback_n = 0usize;
+    let mut model_calls = 0i64;
+    let mut prompt_tokens = 0i64;
+    let mut completion_tokens = 0i64;
+    let mut times: Vec<f64> = Vec::new();
+    for line in txt.lines() {
+        if let Some(l) = limit {
+            if rows_out.len() >= l {
+                break;
+            }
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let row: serde_json::Value = serde_json::from_str(line)?;
+        let input_json = if let Some(f) = input_field {
+            let mut m = serde_json::Map::new();
+            m.insert(
+                param_name.clone(),
+                row.get(f).cloned().unwrap_or(serde_json::Value::Null),
+            );
+            serde_json::Value::Object(m)
+        } else if let Some(v) = row.get("input") {
+            v.clone()
+        } else if let Some(v) = row.get(&param_name) {
+            let mut m = serde_json::Map::new();
+            m.insert(param_name.clone(), v.clone());
+            serde_json::Value::Object(m)
+        } else if let Some(v) = row.get("value") {
+            serde_json::json!({"value": v.clone()})
+        } else {
+            row.clone()
+        };
+        // Expected label: top-level column, or nested under "expected"
+        // (the fixture format: {"input": {...}, "expected": {"category": ...}}).
+        let expected_label = row
+            .get(label_key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                row.get("expected").and_then(|e| {
+                    let pick = pred_field
+                        .as_ref()
+                        .and_then(|f| e.get(f))
+                        .or_else(|| e.get(label_key))
+                        .or_else(|| {
+                            if e.as_object().map(|o| o.len() == 1).unwrap_or(false) {
+                                e.as_object().and_then(|o| o.values().next())
+                            } else {
+                                None
+                            }
+                        });
+                    pick.and_then(|v| v.as_str()).map(|s| s.to_string())
+                })
+            })
+            .or_else(|| {
+                // bare string expected value
+                row.get("expected")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            });
+        let cfg = RuntimeConfig {
+            force_mock,
+            record_content: false,
+            specialized: spec.clone(),
+            checkpoint_dir: None,
+            resume_from: None,
+        };
+        let t0 = Instant::now();
+        let res = execute(&prog, &graph, &input_json, &cfg);
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        times.push(ms);
+        match res {
+            Ok(o) => {
+                let result_json = o.value.to_json();
+                let is_valid = match &ret_schema {
+                    Some(sc) => aster_lib::provider::validate_against_schema(
+                        &aster_lib::value::Value::from_json(&result_json),
+                        sc,
+                        &prog.enum_map(),
+                    )
+                    .is_ok(),
+                    None => true,
+                };
+                if is_valid {
+                    valid += 1;
+                }
+                if o.fallback {
+                    fallback_n += 1;
+                }
+                model_calls += o.model_calls;
+                prompt_tokens += o.prompt_tokens.unwrap_or(0);
+                completion_tokens += o.completion_tokens.unwrap_or(0);
+                let learned = o
+                    .trace
+                    .nodes
+                    .iter()
+                    .any(|n| n.kind == "LearnedInfer" && n.cache_status == "learned");
+                if learned {
+                    learned_n += 1;
+                }
+                let predicted = match &pred_field {
+                    Some(f) => result_json
+                        .get(f)
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    None => result_json.as_str().map(|s| s.to_string()),
+                };
+                let is_correct = expected_label
+                    .as_ref()
+                    .map(|l| predicted.as_deref() == Some(l.as_str()));
+                if expected_label.is_some() {
+                    labeled += 1;
+                    if is_correct == Some(true) {
+                        correct += 1;
+                    }
+                    if learned && is_correct != Some(true) {
+                        false_det_n += 1;
+                    }
+                }
+                rows_out.push(serde_json::json!({
+                    "ok": true, "result": result_json, "valid": is_valid,
+                    "expected": expected_label, "correct": is_correct,
+                    "learned": learned, "fallback": o.fallback, "duration_ms": ms,
+                    "model_calls": o.model_calls, "prompt_tokens": o.prompt_tokens,
+                    "completion_tokens": o.completion_tokens,
+                }));
+            }
+            Err(e) => {
+                errors += 1;
+                if expected_label.is_some() {
+                    labeled += 1;
+                }
+                rows_out.push(serde_json::json!({
+                    "ok": false, "error": e, "valid": false,
+                    "expected": expected_label, "correct": if expected_label.is_some() { Some(false) } else { None },
+                    "duration_ms": ms,
+                }));
+            }
+        }
+    }
+    let n = rows_out.len();
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let summary = serde_json::json!({
+        "workflow": w.name,
+        "dataset": dataset.display().to_string(),
+        "n": n,
+        "ok": n - errors,
+        "errors": errors,
+        "valid": valid,
+        "labeled": labeled,
+        "correct": correct,
+        "accuracy": if labeled > 0 { Some(correct as f64 / labeled as f64) } else { None },
+        "deterministic_coverage": learned_n,
+        "false_deterministic": false_det_n,
+        "fallback_rate": if n > 0 { fallback_n as f64 / n as f64 } else { 0.0 },
+        "model_calls": model_calls,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "median_ms": pct(&times, 50),
+        "p95_ms": pct(&times, 95),
+    });
+    println!("{}", serde_json::to_string_pretty(&summary)?);
+    if let Some(p) = out {
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let doc = serde_json::json!({"summary": summary, "rows": rows_out});
+        std::fs::write(p, serde_json::to_string_pretty(&doc)?)?;
+    }
+    Ok(if n > 0 && errors == n { 1 } else { 0 })
+}
+
+// ---- Language Server (`aster lsp`, JSON-RPC 2.0 over stdio) ----
+struct LspDoc {
+    text: String,
+}
+fn lsp_read_message<R: std::io::BufRead>(r: &mut R) -> std::io::Result<Option<serde_json::Value>> {
+    let mut content_len: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        let n = r.read_line(&mut line)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        let t = line.trim_end_matches(['\r', '\n']);
+        if t.is_empty() {
+            break;
+        }
+        if let Some(v) = t.strip_prefix("Content-Length:") {
+            content_len = v.trim().parse::<usize>().ok();
+        }
+    }
+    let len = match content_len {
+        Some(l) => l,
+        None => return Ok(None),
+    };
+    let mut buf = vec![0u8; len];
+    r.read_exact(&mut buf)?;
+    serde_json::from_slice::<serde_json::Value>(&buf)
+        .map(Some)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+fn lsp_write_message<W: Write>(w: &mut W, msg: &serde_json::Value) -> std::io::Result<()> {
+    let body = msg.to_string();
+    write!(w, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
+    w.flush()
+}
+fn lsp_diagnostics_for(src: &str) -> (Vec<serde_json::Value>, Option<Program>) {
+    let mut out = Vec::new();
+    match parse(src) {
+        Err(e) => {
+            let msg = format!("{:#}", e);
+            // parse errors are formatted as "CODE:line:col: message"
+            let mut line = 1usize;
+            let mut col = 1usize;
+            let parts: Vec<&str> = msg.splitn(4, ':').collect();
+            if parts.len() >= 3 {
+                if let (Ok(l), Ok(c)) = (
+                    parts[1].trim().parse::<usize>(),
+                    parts[2].trim().parse::<usize>(),
+                ) {
+                    line = l.max(1);
+                    col = c.max(1);
+                }
+            }
+            out.push(serde_json::json!({
+                "range": {"start": {"line": line - 1, "character": col - 1}, "end": {"line": line - 1, "character": col + 40}},
+                "severity": 1, "source": "aster", "code": parts.first().copied().unwrap_or("PARSE"), "message": msg,
+            }));
+            (out, None)
+        }
+        Ok(prog) => {
+            for d in check_program(&prog) {
+                out.push(serde_json::json!({
+                    "range": {"start": {"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)}, "end": {"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1) + 1}},
+                    "severity": if d.is_error { 1 } else { 2 }, "source": "aster", "code": d.code, "message": d.message,
+                }));
+            }
+            (out, Some(prog))
+        }
+    }
+}
+fn lsp_position(line_col_text: &str, line: usize, character: usize) -> Option<String> {
+    let l = line_col_text.lines().nth(line)?;
+    let chars: Vec<char> = l.chars().collect();
+    if character >= chars.len() {
+        return None;
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if !is_word(chars[character]) {
+        return None;
+    }
+    let mut a = character;
+    while a > 0 && is_word(chars[a - 1]) {
+        a -= 1;
+    }
+    let mut b = character;
+    while b + 1 < chars.len() && is_word(chars[b + 1]) {
+        b += 1;
+    }
+    Some(chars[a..=b].iter().collect())
+}
+fn cmd_lsp() -> Result<u8> {
+    let stdin = std::io::stdin();
+    let mut reader = std::io::BufReader::new(stdin.lock());
+    let stdout = std::io::stdout();
+    let mut writer = stdout.lock();
+    let mut docs: HashMap<String, LspDoc> = HashMap::new();
+    while let Some(msg) = lsp_read_message(&mut reader)? {
+        let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
+        let id = msg.get("id").cloned();
+        let params = msg
+            .get("params")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let respond =
+            |writer: &mut std::io::StdoutLock, result: serde_json::Value| -> std::io::Result<()> {
+                if let Some(id) = &id {
+                    lsp_write_message(
+                        writer,
+                        &serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result}),
+                    )?;
+                }
+                Ok(())
+            };
+        let respond_err = |writer: &mut std::io::StdoutLock,
+                           code: i64,
+                           message: &str|
+         -> std::io::Result<()> {
+            if let Some(id) = &id {
+                lsp_write_message(
+                    writer,
+                    &serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+                )?;
+            }
+            Ok(())
+        };
+        match method {
+            "initialize" => {
+                respond(
+                    &mut writer,
+                    serde_json::json!({
+                        "capabilities": {
+                            "textDocumentSync": 1,
+                            "hoverProvider": true,
+                            "completionProvider": {"triggerCharacters": [".", " "]},
+                            "documentFormattingProvider": true,
+                            "documentSymbolProvider": true,
+                        },
+                        "serverInfo": {"name": "aster-lsp", "version": aster_lib::VERSION},
+                    }),
+                )?;
+            }
+            "initialized" => {}
+            "shutdown" => {
+                respond(&mut writer, serde_json::Value::Null)?;
+            }
+            "exit" => break,
+            "textDocument/didOpen" | "textDocument/didChange" => {
+                let uri = params
+                    .pointer("/textDocument/uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let text = if method == "textDocument/didOpen" {
+                    params
+                        .pointer("/textDocument/text")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                } else {
+                    params
+                        .pointer("/contentChanges/0/text")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let (diags, _) = lsp_diagnostics_for(&text);
+                docs.insert(uri.clone(), LspDoc { text });
+                lsp_write_message(
+                    &mut writer,
+                    &serde_json::json!({
+                        "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                        "params": {"uri": uri, "diagnostics": diags},
+                    }),
+                )?;
+            }
+            "textDocument/formatting" => {
+                let uri = params
+                    .pointer("/textDocument/uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let result = docs.get(uri).and_then(|d| {
+                    let prog = parse(&d.text).ok()?;
+                    if check_program(&prog).iter().any(|x| x.is_error) {
+                        return None;
+                    }
+                    let formatted = prog.format();
+                    let lines: Vec<&str> = d.text.split('\n').collect();
+                    let last_line = lines.len().saturating_sub(1);
+                    let last_char = lines.last().map(|l| l.trim_end_matches('\r').chars().count()).unwrap_or(0);
+                    Some(serde_json::json!([{
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": last_line, "character": last_char}},
+                        "newText": formatted,
+                    }]))
+                });
+                respond(&mut writer, result.unwrap_or(serde_json::Value::Null))?;
+            }
+            "textDocument/hover" => {
+                let uri = params
+                    .pointer("/textDocument/uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let line = params
+                    .pointer("/position/line")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let ch = params
+                    .pointer("/position/character")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let word = docs.get(uri).and_then(|d| lsp_position(&d.text, line, ch));
+                let doc = word.as_deref().and_then(|w| match w {
+                    "workflow" => Some("`workflow name(param: Type) -> ReturnType { ... }` — declares an executable ASTER workflow."),
+                    "schema" => Some("`schema Name { field: Type }` — declares a typed structured-output schema validated at runtime."),
+                    "enum" => Some("`enum Name { value1 value2 }` — declares allowed values; fields typed with it are validated against the enum."),
+                    "provider" => Some("`provider name = openai_compatible { endpoint: ... model: ... }` — declares an inference backend."),
+                    "infer" => Some("`let x = infer provider { input: expr instruction: \"...\" output: Schema temperature: 0.0 }` — schema-validated inference with repair + optional fallback/min_confidence routing."),
+                    "decide" => Some("`let x = decide provider { input: expr choices: [\"a\", \"b\"] }` — bounded choice; output must be one of the declared choices."),
+                    "act" => Some("`let x = act tool { input: expr approval: required idempotency_key: expr }` — effectful tool call, approval-gated and checkpointed."),
+                    "verify" => Some("`verify x { assert x.field >= 1 }` — runtime invariant; passing asserts mark the producing node semantically verified."),
+                    "budget" => Some("`budget { max_output_tokens: N max_model_calls: N timeout: Ns max_concurrency: N }` — runtime resource limits."),
+                    "parallel" => Some("`parallel { ... }` — independent effectful statements run concurrently (bounded by scheduler/governor)."),
+                    "compute" => Some("`compute` — pure deterministic expression (foldable/CSE/DCE-safe by the optimizer)."),
+                    "trim" | "lower" | "upper" | "length" | "concat" | "contains" | "parse_int" | "parse_float" | "to_text" | "clamp_int" | "count_words" | "abs" | "min" | "max" => Some("Pure deterministic compute builtin."),
+                    _ => None,
+                });
+                let result = match (word.clone(), doc) {
+                    (Some(w), Some(d)) => {
+                        serde_json::json!({"contents": {"kind": "markdown", "value": format!("**{}**\n\n{}", w, d)}})
+                    }
+                    _ => serde_json::Value::Null,
+                };
+                respond(&mut writer, result)?;
+            }
+            "textDocument/completion" => {
+                let items = [
+                    ("workflow", "workflow ${1:name}(${2:input}: Text) -> ${3:Schema} {$0}"),
+                    ("schema", "schema ${1:Name} {\n    ${2:field}: ${3:Text}\n}"),
+                    ("enum", "enum ${1:Name} { ${2:value} }"),
+                    ("provider", "provider ${1:local} = openai_compatible {\n    endpoint: env(\"ASTER_BASE_URL\")\n    model: env(\"ASTER_MODEL\")\n}"),
+                    ("infer", "let ${1:result} = infer ${2:local} {\n    input: ${3:input}\n    instruction: \"${4:...}\"\n    output: ${5:Schema}\n    temperature: 0.0\n}"),
+                    ("decide", "let ${1:choice} = decide ${2:local} {\n    input: ${3:input}\n    choices: [\"${4:a}\", \"${5:b}\"]\n}"),
+                    ("act", "let ${1:result} = act ${2:tool} {\n    input: ${3:input}\n    approval: required\n}"),
+                    ("verify", "verify ${1:result} {\n    assert ${2:result.field} >= 1\n}"),
+                    ("budget", "budget {\n    max_output_tokens: 512\n    timeout: 20s\n}"),
+                    ("parallel", "parallel {\n    $0\n}"),
+                    ("compute", "compute ${1:trim(input)}"),
+                    ("let", "let ${1:name} = ${2:expr}"),
+                    ("return", "return ${1:result}"),
+                ]
+                .iter()
+                .map(|(label, snip)| serde_json::json!({
+                    "label": label, "kind": 14, "detail": "ASTER keyword",
+                    "insertText": snip, "insertTextFormat": 2,
+                }))
+                .collect::<Vec<_>>();
+                respond(&mut writer, serde_json::json!(items))?;
+            }
+            "textDocument/documentSymbol" => {
+                let uri = params
+                    .pointer("/textDocument/uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let mut syms = Vec::new();
+                if let Some(d) = docs.get(uri) {
+                    if let Ok(prog) = parse(&d.text) {
+                        let mk = |name: &str, kind: u32, line: usize| {
+                            serde_json::json!({
+                                "name": name, "kind": kind,
+                                "range": {"start": {"line": line.saturating_sub(1), "character": 0}, "end": {"line": line.saturating_sub(1), "character": 0}},
+                                "selectionRange": {"start": {"line": line.saturating_sub(1), "character": 0}, "end": {"line": line.saturating_sub(1), "character": 0}},
+                            })
+                        };
+                        for p in &prog.providers {
+                            syms.push(mk(&p.name, 2, p.span.line));
+                        }
+                        for e in &prog.enums {
+                            syms.push(mk(&e.name, 10, e.span.line));
+                        }
+                        for s in &prog.schemas {
+                            syms.push(mk(&s.name, 23, s.span.line));
+                        }
+                        for w in &prog.workflows {
+                            syms.push(mk(&w.name, 12, w.span.line));
+                        }
+                    }
+                }
+                respond(&mut writer, serde_json::json!(syms))?;
+            }
+            _ => {
+                if id.is_some() {
+                    respond_err(
+                        &mut writer,
+                        -32601,
+                        &format!("method not found: {}", method),
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(0)
 }
 
 // ---- Persistent daemon (aster serve) ----
@@ -915,11 +1584,25 @@ type ProgramCache = Arc<Mutex<HashMap<String, (Program, aster_lib::ir::AirGraph)
 struct SemanticEntry {
     tokens: std::collections::BTreeSet<String>,
     result: serde_json::Value,
+    /// Per-entry adaptive threshold (vCache-style): loosened after sampled
+    /// verifications confirm hits, entry evicted on the first verified mismatch.
+    threshold: f64,
+    hits_since_verify: usize,
+    verified_hits: usize,
 }
+/// In-flight request coalescing: followers wait on `gate`, then reuse the leader's
+/// result directly (independent of whether the exact inference cache is enabled).
+#[derive(Default)]
+struct Flight {
+    gate: Mutex<()>,
+    result: Mutex<Option<(u16, serde_json::Value)>>,
+}
+/// Maximum cached semantic entries per (source, workflow) key (FIFO eviction).
+const MAX_SEMANTIC_ENTRIES_PER_KEY: usize = 64;
 struct DaemonState {
     cache: ProgramCache,
     store: Arc<TraceStore>,
-    flights: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    flights: Arc<Mutex<HashMap<String, Arc<Flight>>>>,
     semantic: Arc<Mutex<HashMap<String, Vec<SemanticEntry>>>>,
 }
 
@@ -1051,38 +1734,53 @@ fn process_run(
         .get("input")
         .cloned()
         .unwrap_or_else(|| serde_json::json!({"value": ""}));
-    // Verified semantic cache (opt-in): lexical similarity + schema validation of the
-    // cached result before reuse. Similarity alone never suffices.
+    // Verified semantic cache (opt-in): lexical similarity + schema validation +
+    // per-entry adaptive thresholds with sampled full verification (vCache-style).
+    // Similarity alone never suffices; uncertain matches execute and verify.
     let semantic_enabled = std::env::var("ASTER_SEMANTIC_CACHE")
         .map(|v| v == "1")
         .unwrap_or(false);
+    let global_threshold: f64 = std::env::var("ASTER_SEMANTIC_THRESHOLD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.85);
+    let verify_every: usize = std::env::var("ASTER_SEMANTIC_VERIFY_EVERY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5);
     let mut in_tokens = std::collections::BTreeSet::new();
+    let mut pending_verify: Option<(usize, serde_json::Value)> = None; // (entry idx, cached result)
     if semantic_enabled {
         collect_input_tokens(&input_json, &mut in_tokens);
-        let threshold: f64 = std::env::var("ASTER_SEMANTIC_THRESHOLD")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0.85);
         let ret_schema = prog
             .workflow(wf_name.as_deref())
             .and_then(|w| prog.schema(w.ret.base()))
             .cloned();
         let hit = {
-            let map = state.semantic.lock().unwrap();
-            map.get(&key).and_then(|entries| {
-                let mut best: Option<(f64, serde_json::Value)> = None;
-                for e in entries {
+            let mut map = state.semantic.lock().unwrap();
+            map.get_mut(&key).and_then(|entries| {
+                let mut best: Option<(usize, f64)> = None;
+                for (idx, e) in entries.iter().enumerate() {
                     let inter = e.tokens.intersection(&in_tokens).count() as f64;
                     let union = e.tokens.union(&in_tokens).count() as f64;
                     let sim = if union == 0.0 { 0.0 } else { inter / union };
-                    if sim >= threshold && best.as_ref().map(|(bs, _)| sim > *bs).unwrap_or(true) {
-                        best = Some((sim, e.result.clone()));
+                    if sim >= e.threshold && best.as_ref().map(|(_, bs)| sim > *bs).unwrap_or(true)
+                    {
+                        best = Some((idx, sim));
                     }
                 }
-                best
+                best.map(|(idx, sim)| {
+                    entries[idx].hits_since_verify += 1;
+                    (
+                        idx,
+                        sim,
+                        entries[idx].result.clone(),
+                        entries[idx].threshold,
+                    )
+                })
             })
         };
-        if let Some((sim, result)) = hit {
+        if let Some((idx, sim, result, entry_thr)) = hit {
             let valid = match &ret_schema {
                 Some(sc) => aster_lib::provider::validate_against_schema(
                     &aster_lib::value::Value::from_json(&result),
@@ -1093,10 +1791,22 @@ fn process_run(
                 None => result.is_object(),
             };
             if valid {
-                return (
-                    200,
-                    serde_json::json!({"ok": true, "result": result, "cache_hit_kind": "semantic", "similarity": sim, "cache_hit": true}),
-                );
+                let due_verify = {
+                    let map = state.semantic.lock().unwrap();
+                    map.get(&key)
+                        .and_then(|es| es.get(idx))
+                        .map(|e| e.hits_since_verify >= verify_every.max(1))
+                        .unwrap_or(false)
+                };
+                if due_verify {
+                    // Sampled verification: execute normally, compare after (below).
+                    pending_verify = Some((idx, result));
+                } else {
+                    return (
+                        200,
+                        serde_json::json!({"ok": true, "result": result, "cache_hit_kind": "semantic", "similarity": sim, "entry_threshold": entry_thr, "cache_hit": true}),
+                    );
+                }
             }
         }
     }
@@ -1112,10 +1822,6 @@ fn process_run(
                 .ok()
                 .and_then(|t| serde_json::from_str::<SpecializedWorkflow>(&t).ok())
         });
-    let exec_graph = match &spec {
-        Some(s) if s.graph.is_some() => s.graph.clone().unwrap(),
-        _ => graph.clone(),
-    };
     let cfg = RuntimeConfig {
         force_mock: mock_req,
         record_content: std::env::var("ASTER_RECORD_CONTENT")
@@ -1125,21 +1831,65 @@ fn process_run(
         checkpoint_dir: None,
         resume_from: None,
     };
-    match execute(&prog, &exec_graph, &input_json, &cfg) {
+    // Pass the dynamic graph; execute() selects a specialized artifact's graph
+    // only when guards hold and falls back to this graph otherwise.
+    match execute(&prog, &graph, &input_json, &cfg) {
         Ok(outcome) => {
             let _ = state.store.record(&outcome.trace);
             if semantic_enabled {
                 let result_json = outcome.value.to_json();
-                state
-                    .semantic
-                    .lock()
-                    .unwrap()
-                    .entry(key.clone())
-                    .or_default()
-                    .push(SemanticEntry {
+                // Sampled verification outcome: compare enum-typed fields with the cached
+                // result (full-JSON comparison when the schema has no enum fields, so the
+                // check is never vacuous). On agreement update the existing entry in
+                // place; never append a duplicate. On disagreement evict and store fresh.
+                let mut verified_agreement = false;
+                if let Some((idx, cached)) = &pending_verify {
+                    let enum_fields: Vec<String> = prog
+                        .workflow(wf_name.as_deref())
+                        .and_then(|w| prog.schema(w.ret.base()))
+                        .map(|sc| {
+                            sc.fields
+                                .iter()
+                                .filter(|f| prog.enum_decl(f.ty.base()).is_some())
+                                .map(|f| f.name.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let agree = if enum_fields.is_empty() {
+                        result_json == *cached
+                    } else {
+                        enum_fields
+                            .iter()
+                            .all(|f| result_json.get(f) == cached.get(f))
+                    };
+                    verified_agreement = agree;
+                    let mut map = state.semantic.lock().unwrap();
+                    if let Some(entries) = map.get_mut(&key) {
+                        if *idx < entries.len() && entries[*idx].result == *cached {
+                            if agree {
+                                entries[*idx].threshold = (entries[*idx].threshold * 0.98).max(0.5);
+                                entries[*idx].verified_hits += 1;
+                                entries[*idx].hits_since_verify = 0;
+                            } else {
+                                entries.remove(*idx);
+                            }
+                        }
+                    }
+                }
+                if !verified_agreement {
+                    let mut map = state.semantic.lock().unwrap();
+                    let entries = map.entry(key.clone()).or_default();
+                    if entries.len() >= MAX_SEMANTIC_ENTRIES_PER_KEY {
+                        entries.remove(0);
+                    }
+                    entries.push(SemanticEntry {
                         tokens: in_tokens,
                         result: result_json,
+                        threshold: global_threshold,
+                        hits_since_verify: 0,
+                        verified_hits: 0,
                     });
+                }
             }
             let mut timings = outcome.profile_totals.clone();
             timings.insert("compile_ms".into(), compile_ms);
@@ -1232,7 +1982,7 @@ fn handle_conn(
         return respond(
             &mut stream,
             200,
-            &serde_json::json!({"ok": true, "version": "0.5.0", "service": "aster-daemon"}),
+            &serde_json::json!({"ok": true, "version": aster_lib::VERSION, "service": "aster-daemon"}),
         );
     }
     if method != "POST" || path != "/run" {
@@ -1253,18 +2003,34 @@ fn handle_conn(
         }
     };
     // Single-flight coalescing: identical concurrent requests share one execution.
-    // Followers block on the flight lock, then hit the exact inference cache.
+    // Followers wait on the gate and return the leader's exact response, whether or
+    // not ASTER_INFERENCE_CACHE is enabled.
     let flight_key = aster_lib::trace::hash_value(&req);
-    let flight_arc = {
+    let flight = {
         let mut map = state.flights.lock().unwrap();
         map.entry(flight_key.clone())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .or_insert_with(|| Arc::new(Flight::default()))
             .clone()
     };
-    let _flight_guard = flight_arc.lock().unwrap();
-    let (status, body) = process_run(&req, &state, mock_default);
-    drop(_flight_guard);
-    state.flights.lock().unwrap().remove(&flight_key);
+    let gate = flight.gate.lock().unwrap();
+    let cached = flight.result.lock().unwrap().clone();
+    let (status, body) = match cached {
+        Some(done) => done,
+        None => {
+            let outcome = process_run(&req, &state, mock_default);
+            *flight.result.lock().unwrap() = Some(outcome.clone());
+            // Leader removes the flight entry so later requests start a fresh flight
+            // (and can hit the exact cache if enabled).
+            let mut map = state.flights.lock().unwrap();
+            if let Some(cur) = map.get(&flight_key) {
+                if Arc::ptr_eq(cur, &flight) {
+                    map.remove(&flight_key);
+                }
+            }
+            outcome
+        }
+    };
+    drop(gate);
     respond(&mut stream, status, &body)
 }
 

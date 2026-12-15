@@ -1,0 +1,363 @@
+{
+  "rows": [
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 2838.4658,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 142,
+      "result": {
+        "category": "billing",
+        "priority": 1,
+        "summary": "billing"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 505.79249999999996,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 144,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "payment"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 577.0065,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 139,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "exception"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 17,
+      "correct": true,
+      "duration_ms": 610.3499999999999,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 143,
+      "result": {
+        "category": "billing",
+        "priority": 5,
+        "summary": "renewal cost"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 577.1036,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 148,
+      "result": {
+        "category": "account",
+        "priority": 1,
+        "summary": "payment"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 17,
+      "correct": false,
+      "duration_ms": 542.2436,
+      "expected": "general",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 139,
+      "result": {
+        "category": "account",
+        "priority": 5,
+        "summary": "reseller near me"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 509.22950000000003,
+      "expected": "general",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 140,
+      "result": {
+        "category": "account",
+        "priority": 4,
+        "summary": "general"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 522.9998999999999,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 142,
+      "result": {
+        "category": "billing",
+        "priority": 5,
+        "summary": "billing"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 559.0789000000001,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 146,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "charges"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 16,
+      "correct": true,
+      "duration_ms": 603.0008,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 149,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "file upload error"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 464.3227,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 137,
+      "result": {
+        "category": "technical",
+        "priority": 1,
+        "summary": "errors"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 657.4422,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 149,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "errors"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 15,
+      "correct": true,
+      "duration_ms": 536.523,
+      "expected": "account",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 139,
+      "result": {
+        "category": "account",
+        "priority": 5,
+        "summary": "locked out"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 596.4448,
+      "expected": "general",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 143,
+      "result": {
+        "category": "account",
+        "priority": 1,
+        "summary": "general"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": false,
+      "duration_ms": 573.7877,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 149,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "payment"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 15,
+      "correct": false,
+      "duration_ms": 599.6399,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 149,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "service activation"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 553.9228,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 147,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "errors"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 537.6382,
+      "expected": "billing",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 144,
+      "result": {
+        "category": "billing",
+        "priority": 5,
+        "summary": "urgent"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 15,
+      "correct": false,
+      "duration_ms": 604.7360000000001,
+      "expected": "account",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 140,
+      "result": {
+        "category": "technical",
+        "priority": 5,
+        "summary": "locked out"
+      },
+      "valid": true
+    },
+    {
+      "completion_tokens": 14,
+      "correct": true,
+      "duration_ms": 598.8243,
+      "expected": "technical",
+      "fallback": false,
+      "learned": false,
+      "model_calls": 1,
+      "ok": true,
+      "prompt_tokens": 148,
+      "result": {
+        "category": "technical",
+        "priority": 4,
+        "summary": "errors"
+      },
+      "valid": true
+    }
+  ],
+  "summary": {
+    "accuracy": 0.55,
+    "completion_tokens": 291,
+    "correct": 11,
+    "dataset": "fixtures\\val200_eval.jsonl",
+    "deterministic_coverage": 0,
+    "errors": 0,
+    "fallback_rate": 0.0,
+    "false_deterministic": 0,
+    "labeled": 20,
+    "median_ms": 573.7877,
+    "model_calls": 20,
+    "n": 20,
+    "ok": 20,
+    "p95_ms": 657.4422,
+    "prompt_tokens": 2877,
+    "valid": 20,
+    "workflow": "classify_ticket"
+  }
+}
