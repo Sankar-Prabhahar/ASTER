@@ -1,0 +1,734 @@
+{
+  "scenario_id": "fresh-20261215T155503Z-cfa6",
+  "generated_at": "2026-12-15T15:55:03.092476+00:00",
+  "seed": 5100506523649232806,
+  "novelty_note": "Generated fresh at run time (random company, products, order IDs, route codes, emails); never published before this session.",
+  "company": "Dresdeav Outfitters",
+  "products": [
+    "Tilpae Tool Kit",
+    "Stoarkful Charger",
+    "Krioskkiar Throw Blanket",
+    "Niarkiov Charger",
+    "Timpon Throw Blanket",
+    "Niorkthol Backpack",
+    "Kraelbriol Tool Kit",
+    "Kroasstal Tool Kit"
+  ],
+  "route_codes": [
+    "CBZ",
+    "X5R",
+    "XGU",
+    "QVL"
+  ],
+  "route_by_issue": {
+    "damaged": "CBZ",
+    "wrong_item": "X5R",
+    "late": "XGU",
+    "other": "QVL"
+  },
+  "order_prefix": "XZ",
+  "instruction": "Triage one customer email for Dresdeav Outfitters. Return a JSON record with four fields: order_id, issue, route, priority. Extract order_id exactly as the order reference written in the email (format like XZ-6528). Classify issue into exactly one of: damaged (item arrived broken, cracked, dented, leaking or crushed), wrong_item (received the wrong item, model, color, size or quantity), late (shipment missed its promised delivery date or has not arrived), other (any other request such as an address change, cancellation or general question). Set route using this table: issue damaged means route CBZ; wrong_item means X5R; late means XGU; other means QVL. Set priority to urgent when issue is damaged or late; otherwise set priority to normal.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "issue": {
+        "type": "string",
+        "enum": [
+          "damaged",
+          "wrong_item",
+          "late",
+          "other"
+        ]
+      },
+      "route": {
+        "type": "string",
+        "enum": [
+          "CBZ",
+          "X5R",
+          "XGU",
+          "QVL"
+        ]
+      },
+      "priority": {
+        "type": "string",
+        "enum": [
+          "urgent",
+          "normal"
+        ]
+      }
+    },
+    "required": [
+      "order_id",
+      "issue",
+      "route",
+      "priority"
+    ],
+    "additionalProperties": false
+  },
+  "examples": [
+    {
+      "id": 0,
+      "email": "Good morning, Order reference: XZ-6528. I got Tilpae Tool Kit instead of the Krioskkiar Throw Blanket I ordered. I would appreciate a quick reply. Thanks, Priya",
+      "expected": {
+        "order_id": "XZ-6528",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 1,
+      "email": "Good morning, My order number is XZ-8348. The Kroasstal Tool Kit was supposed to arrive on October 18 but it is still missing. Thanks, Nora",
+      "expected": {
+        "order_id": "XZ-8348",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 2,
+      "email": "Hi there, I placed order XZ-5032 last week. How do I change the shipping address for the Krioskkiar Throw Blanket? I would appreciate a quick reply. Regards, Ravi",
+      "expected": {
+        "order_id": "XZ-5032",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 3,
+      "email": "Hello support, This is about order XZ-9835. Can you send me a gift receipt for the Stoarkful Charger? Regards, Ravi",
+      "expected": {
+        "order_id": "XZ-9835",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 4,
+      "email": "Hello, I placed order XZ-8636 last week. Delivery of the Niarkiov Charger is now five days late. I have the receipt if you need it. Hugo",
+      "expected": {
+        "order_id": "XZ-8636",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 5,
+      "email": "Hello, My order number is XZ-9338. I received the wrong color of the Tilpae Tool Kit. Priya",
+      "expected": {
+        "order_id": "XZ-9338",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 6,
+      "email": "Hi there, I placed order XZ-1190 last week. The Krioskkiar Throw Blanket arrived damaged, the frame is snapped. Let me know if you need more details. Best regards, Omar",
+      "expected": {
+        "order_id": "XZ-1190",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 7,
+      "email": "Hi support team, I placed order XZ-8533 last week. Can you send me a gift receipt for the Kraelbriol Tool Kit? Nora",
+      "expected": {
+        "order_id": "XZ-8533",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 8,
+      "email": "Hi support team, Order reference: XZ-9569. Only one Kraelbriol Tool Kit arrived but I ordered three. Let me know if you need more details. Thanks, Sara",
+      "expected": {
+        "order_id": "XZ-9569",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 9,
+      "email": "Hello support, I placed order XZ-2057 last week. I have a question about the warranty for the Krioskkiar Throw Blanket. I have the receipt if you need it. Thank you, Kofi",
+      "expected": {
+        "order_id": "XZ-2057",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 10,
+      "email": "Hi there, I placed order XZ-5812 last week. It has been two weeks and the Tilpae Tool Kit still has not arrived. Let me know if you need more details. Luca",
+      "expected": {
+        "order_id": "XZ-5812",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 11,
+      "email": "Hey team, I am writing about order XZ-3601. The Niarkiov Charger is leaking and clearly damaged. I would appreciate a quick reply. Thanks, Diego",
+      "expected": {
+        "order_id": "XZ-3601",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 12,
+      "email": "Hello, My order number is XZ-1832. Only one Tilpae Tool Kit arrived but I ordered three. Please let me know what to do next. Best regards, Maya",
+      "expected": {
+        "order_id": "XZ-1832",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 13,
+      "email": "Hi support team, This is about order XZ-1247. The Krioskkiar Throw Blanket arrived with a cracked casing. Please let me know what to do next. Thanks, Sara",
+      "expected": {
+        "order_id": "XZ-1247",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 14,
+      "email": "Hi there, I placed order XZ-9306 last week. I have a question about the warranty for the Kraelbriol Tool Kit. I have the receipt if you need it. Best regards, Jonas",
+      "expected": {
+        "order_id": "XZ-9306",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 15,
+      "email": "Good morning, This is about order XZ-2393. The package contained the wrong size Niarkiov Charger. I would appreciate a quick reply. Thanks, Omar",
+      "expected": {
+        "order_id": "XZ-2393",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 16,
+      "email": "Hi there, I placed order XZ-1798 last week. My Niarkiov Charger showed up broken and dented. Let me know if you need more details. Best regards, Theo",
+      "expected": {
+        "order_id": "XZ-1798",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 17,
+      "email": "Hi there, Order reference: XZ-2172. The Kraelbriol Tool Kit was supposed to arrive on October 11 but it is still missing. I paid with my credit card. Regards, Diego",
+      "expected": {
+        "order_id": "XZ-2172",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 18,
+      "email": "Hi support team, I am writing about order XZ-8415. I received the wrong color of the Niarkiov Charger. Please let me know what to do next. Regards, Omar",
+      "expected": {
+        "order_id": "XZ-8415",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 19,
+      "email": "Hi support team, This is about order XZ-2276. How do I change the shipping address for the Kraelbriol Tool Kit? I paid with my credit card. Best regards, Diego",
+      "expected": {
+        "order_id": "XZ-2276",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 20,
+      "email": "Hi support team, I am writing about order XZ-1228. The package contained the wrong size Niarkiov Charger. Let me know if you need more details. Thank you, Maya",
+      "expected": {
+        "order_id": "XZ-1228",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 21,
+      "email": "Hey team, I am writing about order XZ-6835. It has been two weeks and the Timpon Throw Blanket still has not arrived. I have the receipt if you need it. Best regards, Nora",
+      "expected": {
+        "order_id": "XZ-6835",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 22,
+      "email": "Hi support team, This is about order XZ-5707. Only one Kraelbriol Tool Kit arrived but I ordered three. Regards, Mei",
+      "expected": {
+        "order_id": "XZ-5707",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 23,
+      "email": "Hey team, My order number is XZ-2267. My Krioskkiar Throw Blanket has not arrived and the tracking has not updated. I would appreciate a quick reply. Thanks, Omar",
+      "expected": {
+        "order_id": "XZ-2267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 24,
+      "email": "Good morning, Order reference: XZ-1602. Please update my billing address, the Krioskkiar Throw Blanket order itself is fine. Best regards, Yuki",
+      "expected": {
+        "order_id": "XZ-1602",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 25,
+      "email": "Hi support team, This is about order XZ-1436. The package contained the wrong size Kroasstal Tool Kit. I paid with my credit card. Thank you, Felix",
+      "expected": {
+        "order_id": "XZ-1436",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 26,
+      "email": "Hi there, I am writing about order XZ-4296. The Stoarkful Charger missed the promised delivery date. I would appreciate a quick reply. Best regards, Lena",
+      "expected": {
+        "order_id": "XZ-4296",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 27,
+      "email": "Hey team, Order reference: XZ-4854. The Stoarkful Charger is leaking and clearly damaged. I paid with my credit card. Thank you, Talia",
+      "expected": {
+        "order_id": "XZ-4854",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 28,
+      "email": "Hello, I placed order XZ-2806 last week. The Kraelbriol Tool Kit arrived with a cracked casing. I would appreciate a quick reply. Mei",
+      "expected": {
+        "order_id": "XZ-2806",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 29,
+      "email": "Hi support team, Order reference: XZ-8663. The box was crushed and the Niorkthol Backpack inside is shattered. Let me know if you need more details. Thank you, Felix",
+      "expected": {
+        "order_id": "XZ-8663",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 30,
+      "email": "Hi there, I am writing about order XZ-1528. Delivery of the Timpon Throw Blanket is now five days late. Best regards, Nora",
+      "expected": {
+        "order_id": "XZ-1528",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 31,
+      "email": "Hi support team, Order reference: XZ-2589. My Tilpae Tool Kit has not arrived and the tracking has not updated. Regards, Yuki",
+      "expected": {
+        "order_id": "XZ-2589",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 32,
+      "email": "Hello, Order reference: XZ-6996. Delivery of the Krioskkiar Throw Blanket is now five days late. I have the receipt if you need it. Regards, Yuki",
+      "expected": {
+        "order_id": "XZ-6996",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 33,
+      "email": "Good morning, Order reference: XZ-7898. My Kroasstal Tool Kit showed up broken and dented. Please let me know what to do next. Amina",
+      "expected": {
+        "order_id": "XZ-7898",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 34,
+      "email": "Hi there, I placed order XZ-1121 last week. I received the wrong color of the Niarkiov Charger. I would appreciate a quick reply. Regards, Yuki",
+      "expected": {
+        "order_id": "XZ-1121",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 35,
+      "email": "Hello, This is about order XZ-2879. My Kroasstal Tool Kit has not arrived and the tracking has not updated. Let me know if you need more details. Thanks, Ines",
+      "expected": {
+        "order_id": "XZ-2879",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 36,
+      "email": "Hi there, My order number is XZ-4273. Can you send me a gift receipt for the Timpon Throw Blanket? Let me know if you need more details. Thanks, Ines",
+      "expected": {
+        "order_id": "XZ-4273",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 37,
+      "email": "Hey team, I placed order XZ-3875 last week. Please cancel the Stoarkful Charger before it ships. Thanks, Theo",
+      "expected": {
+        "order_id": "XZ-3875",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 38,
+      "email": "Hi support team, I am writing about order XZ-8820. Please update my billing address, the Niarkiov Charger order itself is fine. Please let me know what to do next. Thank you, Theo",
+      "expected": {
+        "order_id": "XZ-8820",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 39,
+      "email": "Good morning, This is about order XZ-2782. Please update my billing address, the Krioskkiar Throw Blanket order itself is fine. I have the receipt if you need it. Regards, Jonas",
+      "expected": {
+        "order_id": "XZ-2782",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 40,
+      "email": "Hello support, My order number is XZ-9166. Delivery of the Tilpae Tool Kit is now five days late. Hugo",
+      "expected": {
+        "order_id": "XZ-9166",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 41,
+      "email": "Dear customer service, I am writing about order XZ-1777. How do I change the shipping address for the Niarkiov Charger? Thank you, Nora",
+      "expected": {
+        "order_id": "XZ-1777",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 42,
+      "email": "Hi support team, This is about order XZ-3283. Can you send me a gift receipt for the Niorkthol Backpack? Let me know if you need more details. Regards, Ines",
+      "expected": {
+        "order_id": "XZ-3283",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 43,
+      "email": "Good morning, My order number is XZ-3509. The box was crushed and the Stoarkful Charger inside is shattered. Let me know if you need more details. Thanks, Talia",
+      "expected": {
+        "order_id": "XZ-3509",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 44,
+      "email": "Hey team, Order reference: XZ-5351. Can you send me a gift receipt for the Timpon Throw Blanket? Let me know if you need more details. Regards, Yuki",
+      "expected": {
+        "order_id": "XZ-5351",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 45,
+      "email": "Hey team, I placed order XZ-2563 last week. Can you send me a gift receipt for the Niorkthol Backpack? I paid with my credit card. Best regards, Nora",
+      "expected": {
+        "order_id": "XZ-2563",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 46,
+      "email": "Hello support, I am writing about order XZ-6980. Only one Niorkthol Backpack arrived but I ordered three. I would appreciate a quick reply. Regards, Talia",
+      "expected": {
+        "order_id": "XZ-6980",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 47,
+      "email": "Hi support team, I am writing about order XZ-4852. Delivery of the Timpon Throw Blanket is now five days late. Please let me know what to do next. Thanks, Priya",
+      "expected": {
+        "order_id": "XZ-4852",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 48,
+      "email": "Hello support, Order reference: XZ-4256. Only one Kraelbriol Tool Kit arrived but I ordered three. Diego",
+      "expected": {
+        "order_id": "XZ-4256",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 49,
+      "email": "Hey team, My order number is XZ-7933. The box was crushed and the Kroasstal Tool Kit inside is shattered. Let me know if you need more details. Regards, Talia",
+      "expected": {
+        "order_id": "XZ-7933",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 50,
+      "email": "Good morning, My order number is XZ-2825. I got Timpon Throw Blanket instead of the Stoarkful Charger I ordered. Please let me know what to do next. Sara",
+      "expected": {
+        "order_id": "XZ-2825",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 51,
+      "email": "Hello, I placed order XZ-7213 last week. The Timpon Throw Blanket arrived with a cracked casing. Let me know if you need more details. Best regards, Nora",
+      "expected": {
+        "order_id": "XZ-7213",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 52,
+      "email": "Hi support team, I am writing about order XZ-9686. The Kraelbriol Tool Kit arrived damaged, the frame is snapped. I would appreciate a quick reply. Amina",
+      "expected": {
+        "order_id": "XZ-9686",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 53,
+      "email": "Hey team, Order reference: XZ-8606. The package contained the wrong size Timpon Throw Blanket. I paid with my credit card. Best regards, Ravi",
+      "expected": {
+        "order_id": "XZ-8606",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 54,
+      "email": "Good morning, Order reference: XZ-6291. My Niorkthol Backpack showed up broken and dented. I have the receipt if you need it. Kofi",
+      "expected": {
+        "order_id": "XZ-6291",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 55,
+      "email": "Hey team, This is about order XZ-8500. The Kroasstal Tool Kit is leaking and clearly damaged. I have the receipt if you need it. Yuki",
+      "expected": {
+        "order_id": "XZ-8500",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 56,
+      "email": "Good morning, My order number is XZ-4267. The Krioskkiar Throw Blanket missed the promised delivery date. Thanks, Hugo",
+      "expected": {
+        "order_id": "XZ-4267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 57,
+      "email": "Hi support team, My order number is XZ-7479. The package contained the wrong size Timpon Throw Blanket. Mei",
+      "expected": {
+        "order_id": "XZ-7479",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 58,
+      "email": "Dear customer service, My order number is XZ-3403. My Niorkthol Backpack has not arrived and the tracking has not updated. Regards, Ines",
+      "expected": {
+        "order_id": "XZ-3403",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 59,
+      "email": "Hey team, Order reference: XZ-8899. My Tilpae Tool Kit showed up broken and dented. I would appreciate a quick reply. Best regards, Hugo",
+      "expected": {
+        "order_id": "XZ-8899",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    }
+  ]
+}

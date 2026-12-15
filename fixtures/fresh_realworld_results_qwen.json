@@ -1,0 +1,7270 @@
+{
+  "scenario_id": "fresh-20261215T155503Z-cfa6",
+  "generated_at": "2026-12-15T15:55:03.092476+00:00",
+  "evaluated_at": "2026-12-15T16:04:06.598987+00:00",
+  "model": "qwen2.5-0.5b-instruct",
+  "backend": "http://127.0.0.1:11434 (Ollama /v1/chat/completions)",
+  "n": 60,
+  "novelty_note": "Generated fresh at run time (random company, products, order IDs, route codes, emails); never published before this session.",
+  "protocol": {
+    "prompt": "Byte-identical system+user prompts for RAW arms and ASTER (seen in aster_system_prompt); temperature 0, max_tokens 256, repeat_penalty 1.1.",
+    "arms": [
+      "RAW_PLAIN = raw /v1 plain prompt",
+      "RAW_GRAMMAR = raw /v1 + json_schema grammar",
+      "ASTER_SCHEMA = ASTER daemon workflow (grammar + schema validation + 1 bounded repair)",
+      "ASTER_VERIFIED = ASTER_SCHEMA + verify policy invariants (order_id substring, issue<->route table, issue<->priority table); verify failure = loud refusal"
+    ],
+    "latency": "wall clock per request including HTTP/daemon overhead; warmup calls excluded; arm order rotated per example; all requests counted (errors included).",
+    "definitions": {
+      "correct": "returned a schema-valid record matching all 4 ground-truth fields",
+      "silent_wrong": "delivered a schema-valid record with at least one wrong field (dangerous: no error raised)",
+      "invalid_output": "returned an unparseable/schema-invalid output (raw arms only)",
+      "refused": "ASTER verify refused to return a policy-violating record (loud error)"
+    },
+    "dataset_file": "C:\\Users\\Dell\\aster\\fixtures\\fresh_realworld_dataset.json"
+  },
+  "scenario": {
+    "company": "Dresdeav Outfitters",
+    "products": [
+      "Tilpae Tool Kit",
+      "Stoarkful Charger",
+      "Krioskkiar Throw Blanket",
+      "Niarkiov Charger",
+      "Timpon Throw Blanket",
+      "Niorkthol Backpack",
+      "Kraelbriol Tool Kit",
+      "Kroasstal Tool Kit"
+    ],
+    "route_by_issue": {
+      "damaged": "CBZ",
+      "wrong_item": "X5R",
+      "late": "XGU",
+      "other": "QVL"
+    },
+    "instruction": "Triage one customer email for Dresdeav Outfitters. Return a JSON record with four fields: order_id, issue, route, priority. Extract order_id exactly as the order reference written in the email (format like XZ-6528). Classify issue into exactly one of: damaged (item arrived broken, cracked, dented, leaking or crushed), wrong_item (received the wrong item, model, color, size or quantity), late (shipment missed its promised delivery date or has not arrived), other (any other request such as an address change, cancellation or general question). Set route using this table: issue damaged means route CBZ; wrong_item means X5R; late means XGU; other means QVL. Set priority to urgent when issue is damaged or late; otherwise set priority to normal.",
+    "sample_email": "Good morning, Order reference: XZ-6528. I got Tilpae Tool Kit instead of the Krioskkiar Throw Blanket I ordered. I would appreciate a quick reply. Thanks, Priya",
+    "sample_expected": {
+      "order_id": "XZ-6528",
+      "issue": "wrong_item",
+      "route": "X5R",
+      "priority": "normal"
+    }
+  },
+  "elapsed_s": 245.6,
+  "arms": [
+    {
+      "arm": "RAW_PLAIN",
+      "n": 60,
+      "correct": 10,
+      "accuracy_pct": 16.7,
+      "schema_valid": 56,
+      "schema_valid_pct": 93.3,
+      "silent_wrong": 46,
+      "silent_wrong_pct": 76.7,
+      "refused": 0,
+      "invalid_output": 4,
+      "errors": 0,
+      "field_correct": {
+        "order_id": 56,
+        "issue": 37,
+        "route": 18,
+        "priority": 38
+      },
+      "field_correct_returned": {
+        "order_id": 56,
+        "issue": 37,
+        "route": 18,
+        "priority": 38
+      },
+      "returned_ok": 56,
+      "mean_ms": 995.9,
+      "median_ms": 919.9,
+      "p95_ms": 1332.0,
+      "usage_rows": 60,
+      "model_calls_total": 60,
+      "model_calls_per_req": 1.0,
+      "repair_attempts_total": 0,
+      "prompt_tokens": 19127,
+      "completion_tokens": 1604
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "n": 60,
+      "correct": 15,
+      "accuracy_pct": 25.0,
+      "schema_valid": 60,
+      "schema_valid_pct": 100.0,
+      "silent_wrong": 45,
+      "silent_wrong_pct": 75.0,
+      "refused": 0,
+      "invalid_output": 0,
+      "errors": 0,
+      "field_correct": {
+        "order_id": 60,
+        "issue": 41,
+        "route": 24,
+        "priority": 41
+      },
+      "field_correct_returned": {
+        "order_id": 60,
+        "issue": 41,
+        "route": 24,
+        "priority": 41
+      },
+      "returned_ok": 60,
+      "mean_ms": 1015.5,
+      "median_ms": 932.6,
+      "p95_ms": 1420.1,
+      "usage_rows": 60,
+      "model_calls_total": 60,
+      "model_calls_per_req": 1.0,
+      "repair_attempts_total": 0,
+      "prompt_tokens": 19127,
+      "completion_tokens": 1605
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "n": 60,
+      "correct": 15,
+      "accuracy_pct": 25.0,
+      "schema_valid": 60,
+      "schema_valid_pct": 100.0,
+      "silent_wrong": 45,
+      "silent_wrong_pct": 75.0,
+      "refused": 0,
+      "invalid_output": 0,
+      "errors": 0,
+      "field_correct": {
+        "order_id": 60,
+        "issue": 41,
+        "route": 24,
+        "priority": 42
+      },
+      "field_correct_returned": {
+        "order_id": 60,
+        "issue": 41,
+        "route": 24,
+        "priority": 42
+      },
+      "returned_ok": 60,
+      "mean_ms": 1051.2,
+      "median_ms": 957.1,
+      "p95_ms": 1320.5,
+      "usage_rows": 60,
+      "model_calls_total": 60,
+      "model_calls_per_req": 1.0,
+      "repair_attempts_total": 0,
+      "prompt_tokens": 19127,
+      "completion_tokens": 1606
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "n": 60,
+      "correct": 15,
+      "accuracy_pct": 25.0,
+      "schema_valid": 18,
+      "schema_valid_pct": 30.0,
+      "silent_wrong": 3,
+      "silent_wrong_pct": 5.0,
+      "refused": 42,
+      "invalid_output": 0,
+      "errors": 0,
+      "field_correct": {
+        "order_id": 18,
+        "issue": 15,
+        "route": 15,
+        "priority": 18
+      },
+      "field_correct_returned": {
+        "order_id": 18,
+        "issue": 15,
+        "route": 15,
+        "priority": 18
+      },
+      "returned_ok": 18,
+      "mean_ms": 1029.9,
+      "median_ms": 944.1,
+      "p95_ms": 1374.9,
+      "usage_rows": 18,
+      "model_calls_total": 18,
+      "model_calls_per_req": 1.0,
+      "repair_attempts_total": 0,
+      "prompt_tokens": 5742,
+      "completion_tokens": 493
+    }
+  ],
+  "comparisons": [
+    {
+      "arm_a": "RAW_GRAMMAR",
+      "arm_b": "RAW_PLAIN",
+      "metric": "correct",
+      "both": 10,
+      "only_a": 5,
+      "only_b": 0,
+      "neither": 45,
+      "exact_p_two_sided": 0.0625
+    },
+    {
+      "arm_a": "ASTER_SCHEMA",
+      "arm_b": "RAW_PLAIN",
+      "metric": "correct",
+      "both": 10,
+      "only_a": 5,
+      "only_b": 0,
+      "neither": 45,
+      "exact_p_two_sided": 0.0625
+    },
+    {
+      "arm_a": "ASTER_VERIFIED",
+      "arm_b": "RAW_PLAIN",
+      "metric": "correct",
+      "both": 10,
+      "only_a": 5,
+      "only_b": 0,
+      "neither": 45,
+      "exact_p_two_sided": 0.0625
+    },
+    {
+      "arm_a": "ASTER_VERIFIED",
+      "arm_b": "RAW_GRAMMAR",
+      "metric": "correct",
+      "both": 15,
+      "only_a": 0,
+      "only_b": 0,
+      "neither": 45,
+      "exact_p_two_sided": 1.0
+    },
+    {
+      "arm_a": "ASTER_VERIFIED",
+      "arm_b": "RAW_GRAMMAR",
+      "metric": "schema_valid",
+      "both": 18,
+      "only_a": 0,
+      "only_b": 42,
+      "neither": 0,
+      "exact_p_two_sided": 0.0
+    }
+  ],
+  "rows": [
+    {
+      "arm": "RAW_PLAIN",
+      "id": 0,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6528",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1058.574700000463,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6528",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-6528\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 0,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6528",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 757.0137000002433,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6528",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-6528\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 0,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6528",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 895.5850000002101,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6528",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 0,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6528",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 729.3042999990575,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-6528\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 1,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8348",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1034.4108999997843,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8348",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8348\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 1,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8348",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 830.9179999996559,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8348",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 1,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8348",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 733.8777999993908,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-8348\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 1,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8348",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 716.0015999997995,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8348",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8348\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 2,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5032",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1142.3393999994005,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-5032",
+        "priority": "urgent",
+        "route": "QVL"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 324,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 2,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5032",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 713.4516999994958,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.issue != \"late\" || t.route == \"XGU\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-5032\",\"priority\":\"urgent\",\"route\":\"QVL\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 2,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5032",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 762.0255000001634,
+      "model_calls": 1,
+      "prompt_tokens": 324,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-5032",
+        "priority": "urgent",
+        "route": "QVL"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-5032\",\"priority\":\"urgent\",\"route\":\"QVL\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 2,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5032",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 780.9100999984366,
+      "model_calls": 1,
+      "prompt_tokens": 324,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-5032",
+        "priority": "urgent",
+        "route": "QVL"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-5032\",\"priority\":\"urgent\",\"route\":\"QVL\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 3,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9835",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1033.5644999995566,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-9835\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 3,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9835",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 729.1176999988238,
+      "model_calls": 1,
+      "prompt_tokens": 312,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9835",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-9835\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 3,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9835",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 754.708300000857,
+      "model_calls": 1,
+      "prompt_tokens": 312,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9835",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-9835\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 3,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9835",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 764.9259999998321,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9835",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 312,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 4,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8636",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1088.161499999842,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8636",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8636\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 4,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8636",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 856.1637999991945,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8636",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8636\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 4,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8636",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 806.7537999995693,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8636",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 4,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-8636",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 755.2667999989353,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-8636\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 5,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9338",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1027.0145000013144,
+      "model_calls": 1,
+      "prompt_tokens": 308,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-9338",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-9338\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 5,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9338",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 802.6380999999674,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-9338",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 308,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 5,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9338",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 808.6196999993263,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-9338\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 5,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9338",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 805.279199999859,
+      "model_calls": 1,
+      "prompt_tokens": 308,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-9338",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-9338\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 6,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1190",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1292.8712000011728,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-1190",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 6,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1190",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 821.8013999994582,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-1190",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 6,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1190",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 791.4374000010866,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-1190",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-1190\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 6,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1190",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 794.1419999988284,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-1190",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-1190\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 7,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8533",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1442.5124999997934,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-8533\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 7,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8533",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 905.5922000006831,
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8533",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8533\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 7,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8533",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 863.8432999996439,
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8533",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8533\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 7,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8533",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1161.616800000047,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8533",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 8,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9569",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 2053.3675999995467,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-9569",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-9569\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 8,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9569",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1303.6766000004718,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-9569",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-9569\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 8,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9569",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1258.6640999998053,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-9569",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 8,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-9569",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1182.241399999839,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-9569",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 9,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2057",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1420.0560000008409,
+      "model_calls": 1,
+      "prompt_tokens": 327,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2057",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2057\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 9,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2057",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 942.6616000000649,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2057",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 327,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 9,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2057",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 951.4060000001336,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-2057\",\"priority\":\"normal\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 9,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2057",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 855.7118000007904,
+      "model_calls": 1,
+      "prompt_tokens": 327,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2057",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-2057\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 10,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-5812",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1209.661099999721,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-5812",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 10,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-5812",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 878.2114000005095,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-5812\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 10,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-5812",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 791.4498000009189,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-5812",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-5812\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 10,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-5812",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 803.0760000001465,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-5812",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-5812\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 11,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3601",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1173.3377000000473,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3601",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 11,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3601",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 806.283899999471,
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3601",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-3601\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 11,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3601",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 927.9575000000477,
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3601",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-3601\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 11,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3601",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 842.0113000011042,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3601",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 12,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1832",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1187.5559999989491,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1832",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1832\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 12,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1832",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 855.5522999995446,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1832",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1832\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 12,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1832",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 873.1468999994831,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1832",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 12,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1832",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 915.3197999985423,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1832",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 13,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1247",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1231.2615000009828,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-1247",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-1247\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 13,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1247",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 955.3180000002612,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-1247",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 13,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1247",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 973.6654999996972,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-1247",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 13,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1247",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 831.3891999987391,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {
+        "order_id": false,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "cracked",
+        "order_id": "XZ-1247",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"cracked\",\"order_id\":\"XZ-1247\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "invalid"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 14,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9306",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1332.6405999996496,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9306",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 14,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9306",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 819.3589999991673,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-9306\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 14,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9306",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 817.5055000010616,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9306",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-9306\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 14,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-9306",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 805.1063999992039,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9306",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-9306\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 15,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2393",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1194.7297999995499,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-2393\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 15,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2393",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 884.1988000003767,
+      "model_calls": 1,
+      "prompt_tokens": 315,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2393",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-2393\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 15,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2393",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 866.4098999997805,
+      "model_calls": 1,
+      "prompt_tokens": 315,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2393",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-2393\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 15,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2393",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 853.0840999992506,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2393",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 315,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 16,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1798",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1202.4159000011423,
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1798",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1798\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 16,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1798",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 964.0984999987268,
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1798",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1798\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 16,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1798",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1168.558800000028,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1798",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 16,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-1798",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1040.67170000053,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-1798\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 17,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2172",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1385.4953999998543,
+      "model_calls": 1,
+      "prompt_tokens": 326,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2172",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2172\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 17,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2172",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 907.3707999996259,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2172",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 326,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 17,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2172",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 817.7445999990596,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-2172\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 17,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2172",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 841.0696000009921,
+      "model_calls": 1,
+      "prompt_tokens": 326,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2172",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2172\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 18,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8415",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1253.586400000131,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8415",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 18,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8415",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 879.846699999689,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.issue != \"wrong_item\" || t.priority == \"normal\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-8415\",\"priority\":\"urgent\",\"route\":\"X5R\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 18,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8415",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 904.9594000007346,
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8415",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-8415\",\"priority\":\"urgent\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 18,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8415",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 903.2644999988406,
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8415",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-8415\",\"priority\":\"urgent\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 19,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2276",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1285.1902000002156,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.issue != \"late\" || t.route == \"XGU\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-2276\",\"priority\":\"urgent\",\"route\":\"QVL\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 19,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2276",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 858.5285999997723,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2276",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-2276\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 19,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2276",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 846.0923000002367,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2276",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-2276\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 19,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2276",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 871.5513000006467,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2276",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 20,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1228",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1191.0310999992362,
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1228",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1228\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 20,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1228",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 924.5645999999397,
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1228",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1228\",\"priority\":\"urgent\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 20,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1228",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 917.5703999990219,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1228",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 320,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 20,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1228",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 871.0599000005459,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.issue != \"wrong_item\" || t.priority == \"normal\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-1228\",\"priority\":\"urgent\",\"route\":\"X5R\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 21,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6835",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1261.7656999991596,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-6835",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-6835\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 21,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6835",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 929.6886000011,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-6835",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 21,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6835",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 912.5172999993083,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-6835\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 21,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6835",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 910.6471999984933,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-6835",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-6835\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 22,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-5707",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1227.6961999996274,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5707",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 313,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 22,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-5707",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 912.7140999989933,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5707",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 313,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 22,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-5707",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 884.8139000001538,
+      "model_calls": 1,
+      "prompt_tokens": 313,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5707",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-5707\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 22,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-5707",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 915.079299998979,
+      "model_calls": 1,
+      "prompt_tokens": 313,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5707",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-5707\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 23,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1263.4969000009733,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-2267\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 23,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 852.1795000015118,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2267",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2267\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 23,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 834.4774000015605,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2267",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2267\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 23,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 842.0707000004768,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2267",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 24,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1602",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1326.5711000003648,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1602",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1602\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 24,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1602",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1531.8698000010045,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1602",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1602\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 24,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1602",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 2401.5148999988014,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1602",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 24,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1602",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1946.4191000006394,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1602",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 25,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1436",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1618.4410999994725,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1436",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1436\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 25,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1436",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1236.464600000545,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1436",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 25,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1436",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1295.698199999606,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-1436\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 25,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1436",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 970.8009999994829,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1436",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1436\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 26,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4296",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1248.9664000004268,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4296",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 26,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4296",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 869.131200000993,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-4296\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 26,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4296",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 835.061300000234,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4296",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-4296\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 26,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4296",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 871.5050000009796,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4296",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-4296\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 27,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-4854",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1328.7116999999853,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-4854",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 27,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-4854",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 897.1892000008665,
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {
+        "order_id": false,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "leaking",
+        "order_id": "XZ-4854",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"leaking\",\"order_id\":\"XZ-4854\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "invalid"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 27,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-4854",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 934.1822000005777,
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-4854",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-4854\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 27,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-4854",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 942.6839999996446,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-4854",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 28,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-2806",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1467.4686000016663,
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {
+        "order_id": false,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "cracked",
+        "order_id": "XZ-2806",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"cracked\",\"order_id\":\"XZ-2806\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "invalid"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 28,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-2806",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 958.7649999994028,
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-2806",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-2806\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 28,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-2806",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1006.0441000005085,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-2806",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 28,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-2806",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1157.6442000005045,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-2806",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 316,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 29,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8663",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1321.7758999999205,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8663",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-8663\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 29,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8663",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 957.873400000608,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8663",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 29,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8663",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 912.4319000002288,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8663",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 29,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8663",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 932.3590000003605,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8663",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-8663\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 30,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-1528",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1162.3032999996212,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-1528",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 313,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 30,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-1528",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 869.7978000000148,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-1528\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 30,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-1528",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 994.3222000001697,
+      "model_calls": 1,
+      "prompt_tokens": 313,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-1528",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-1528\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 30,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-1528",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 912.4268000014126,
+      "model_calls": 1,
+      "prompt_tokens": 313,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-1528",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-1528\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 31,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2589",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1253.6290000007284,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-2589\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 31,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2589",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 888.5286000004271,
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2589",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2589\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 31,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2589",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 891.9793000004574,
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2589",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2589\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 31,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2589",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 971.8983000002481,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2589",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 32,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6996",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1265.0336999995488,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-6996",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-6996\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 32,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6996",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 873.2495000003837,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-6996",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-6996\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 32,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6996",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 866.7810000006284,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-6996",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 32,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-6996",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 834.5094000014797,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-6996\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 33,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7898",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1320.9375999995245,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-7898",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-7898\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 33,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7898",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 919.3483000017295,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-7898",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 33,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7898",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 892.6554000008764,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-7898\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 33,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7898",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 935.6336000000738,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-7898",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-7898\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 34,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1121",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1319.5523999984289,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1121",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 34,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1121",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 964.6216999990429,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-1121\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 34,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1121",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 924.9845000013011,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1121",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1121\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 34,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-1121",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 882.9731999994692,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-1121",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-1121\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 35,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2879",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1257.9817999994702,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-2879\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 35,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2879",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 862.051000000065,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2879",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2879\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 35,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2879",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 956.0609000000113,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2879",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2879\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 35,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-2879",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 979.5938999995997,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2879",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 36,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-4273",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1332.048099999156,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4273",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-4273\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 36,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-4273",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 958.6398999999801,
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4273",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-4273\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 36,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-4273",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 985.5876999990869,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4273",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 36,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-4273",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1067.6831000000675,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4273",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 322,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 37,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3875",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1179.6479000004183,
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-3875",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-3875\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 37,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3875",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 942.7603999993153,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-3875",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 37,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3875",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 835.6441999985691,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-3875\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 37,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3875",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 863.1691000009596,
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-3875",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-3875\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 38,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8820",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1320.5469000004086,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8820",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 38,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8820",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 946.7027000009693,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-8820\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 38,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8820",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 846.9979999990755,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8820",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8820\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 38,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-8820",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 864.6887000013521,
+      "model_calls": 1,
+      "prompt_tokens": 325,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-8820",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-8820\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 39,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2782",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1360.4433000000427,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-2782\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 39,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2782",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 920.8283000007214,
+      "model_calls": 1,
+      "prompt_tokens": 326,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2782",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2782\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 39,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2782",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 860.5276999987836,
+      "model_calls": 1,
+      "prompt_tokens": 326,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2782",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2782\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 39,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2782",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 871.0634999988542,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2782",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 326,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 40,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-9166",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1264.6117999993294,
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9166",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-9166\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 40,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-9166",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 919.8971000005258,
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9166",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-9166\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 40,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-9166",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 912.5851999997394,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-9166",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 40,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-9166",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 863.9552000004187,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-9166\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 41,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1777",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1199.2919000003894,
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-1777",
+        "priority": "urgent",
+        "route": "QVL"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-1777\",\"priority\":\"urgent\",\"route\":\"QVL\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 41,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1777",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 861.4801999992778,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-1777",
+        "priority": "urgent",
+        "route": "QVL"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 41,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1777",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 856.7117000002327,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.issue != \"late\" || t.route == \"XGU\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-1777\",\"priority\":\"urgent\",\"route\":\"QVL\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 41,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-1777",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 940.3775999999198,
+      "model_calls": 1,
+      "prompt_tokens": 314,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-1777",
+        "priority": "urgent",
+        "route": "QVL"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-1777\",\"priority\":\"urgent\",\"route\":\"QVL\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 42,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3283",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1313.3754999998928,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-3283",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 42,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3283",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 871.9836999989639,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-3283\",\"priority\":\"normal\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 42,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3283",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 881.4533000004303,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-3283",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-3283\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 42,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-3283",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 885.0256999994599,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-3283",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-3283\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 43,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3509",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1348.4145000002172,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3509",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 43,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3509",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 989.0236999999615,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3509",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-3509\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 43,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3509",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 919.0392000000429,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3509",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-3509\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 43,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-3509",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 905.4360000009183,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-3509",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 44,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5351",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1404.1557000000466,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5351",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-5351\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 44,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5351",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 987.4969000011333,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5351",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-5351\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 44,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5351",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1003.6232000002201,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5351",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 44,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-5351",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1037.3521999990771,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-5351",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 45,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2563",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 1341.7397000011988,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2563",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2563\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 45,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2563",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 956.3101999992796,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2563",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 45,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2563",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 859.7274999992806,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-2563\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 45,
+      "issue_class": "other",
+      "expected": {
+        "order_id": "XZ-2563",
+        "issue": "other",
+        "route": "QVL",
+        "priority": "normal"
+      },
+      "dur_ms": 851.1393000007956,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-2563",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-2563\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 46,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6980",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1285.76460000113,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6980",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 46,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6980",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1019.0347999996447,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-6980\",\"priority\":\"normal\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 46,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6980",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1020.1410000008764,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6980",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-6980\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 46,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-6980",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 875.1682000001892,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6980",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-6980\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 47,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4852",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1331.6124999983003,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-4852\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 47,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4852",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 974.1197999992437,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4852",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-4852\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 47,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4852",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 868.7231000003521,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4852",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-4852\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 47,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4852",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 922.350800001368,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4852",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 48,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-4256",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1221.2257999999565,
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4256",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-4256\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 48,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-4256",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1005.8698000011645,
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4256",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-4256\",\"priority\":\"normal\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 48,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-4256",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1065.4192000001785,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4256",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 48,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-4256",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 922.9918999990332,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-4256",
+        "priority": "normal",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 309,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 49,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7933",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1321.8190999996295,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-7933",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-7933\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 49,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7933",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 930.0070999997843,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-7933",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 49,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7933",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 982.2510000012699,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-7933",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 49,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7933",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 898.7539999998262,
+      "model_calls": 1,
+      "prompt_tokens": 323,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-7933",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-7933\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 50,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2825",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1337.408499999583,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2825",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 50,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2825",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 902.0789999995031,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-2825\",\"priority\":\"normal\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 50,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2825",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 891.1869000003207,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2825",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-2825\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 50,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-2825",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1035.524400000213,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-2825",
+        "priority": "normal",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-2825\",\"priority\":\"normal\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 51,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7213",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1374.899500000538,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-7213",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 51,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7213",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1048.1616000015492,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {
+        "order_id": false,
+        "issue": false,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "cracked",
+        "order_id": "XZ-7213",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"cracked\",\"order_id\":\"XZ-7213\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "invalid"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 51,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7213",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 952.1555999999691,
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-7213",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-7213\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 51,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-7213",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 969.0769999997428,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-7213",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 319,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 52,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-9686",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1321.98470000003,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-9686",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-9686\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 52,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-9686",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 879.8973000011756,
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-9686",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-9686\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 52,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-9686",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 950.7649000006495,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-9686",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 52,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-9686",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 904.043599999568,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-9686",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 321,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 53,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8606",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1454.9588000008953,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8606",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-8606\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 53,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8606",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 927.1016999991843,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8606",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 53,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8606",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 867.6261999989947,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-8606\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 53,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-8606",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 974.1032000001724,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8606",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-8606\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 54,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-6291",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1313.949399998819,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6291",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 54,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-6291",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 941.4129999986471,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-6291\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 54,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-6291",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 906.0420000005251,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6291",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-6291\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 54,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-6291",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 977.0479999988311,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-6291",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-6291\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 55,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8500",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1369.6066000011342,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8500",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 55,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8500",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 951.6862999989826,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8500",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-8500\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 55,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8500",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 930.9376000001066,
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8500",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"damaged\",\"order_id\":\"XZ-8500\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 55,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8500",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 920.1625999994576,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": true,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "damaged",
+        "order_id": "XZ-8500",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 318,
+      "completion_tokens": 27
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 56,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1220.2244000000064,
+      "model_calls": 1,
+      "prompt_tokens": 312,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4267",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-4267\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 56,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 940.9611000010045,
+      "model_calls": 1,
+      "prompt_tokens": 312,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4267",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-4267\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 56,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 871.9375000000582,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-4267",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 312,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 56,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-4267",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 888.0014000005758,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-4267\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 57,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-7479",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1219.2665000002307,
+      "model_calls": 1,
+      "prompt_tokens": 308,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-7479",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-7479\",\"priority\":\"urgent\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 57,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-7479",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 1084.6477000013692,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-7479",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 308,
+      "completion_tokens": 28
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 57,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-7479",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 976.0280000009516,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.issue != \"wrong_item\" || t.priority == \"normal\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-7479\",\"priority\":\"urgent\",\"route\":\"X5R\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 57,
+      "issue_class": "wrong_item",
+      "expected": {
+        "order_id": "XZ-7479",
+        "issue": "wrong_item",
+        "route": "X5R",
+        "priority": "normal"
+      },
+      "dur_ms": 918.8742000005732,
+      "model_calls": 1,
+      "prompt_tokens": 308,
+      "completion_tokens": 28,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": true,
+        "priority": false
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-7479",
+        "priority": "urgent",
+        "route": "X5R"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-7479\",\"priority\":\"urgent\",\"route\":\"X5R\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 58,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-3403",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1279.11370000038,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-3403",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 315,
+      "completion_tokens": 26
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 58,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-3403",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 970.5002999999124,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"late\",\"order_id\":\"XZ-3403\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 58,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-3403",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1081.7612999999255,
+      "model_calls": 1,
+      "prompt_tokens": 315,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-3403",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-3403\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 58,
+      "issue_class": "late",
+      "expected": {
+        "order_id": "XZ-3403",
+        "issue": "late",
+        "route": "XGU",
+        "priority": "urgent"
+      },
+      "dur_ms": 1096.6622000014468,
+      "model_calls": 1,
+      "prompt_tokens": 315,
+      "completion_tokens": 26,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": true,
+        "route": false,
+        "priority": true
+      },
+      "result": {
+        "issue": "late",
+        "order_id": "XZ-3403",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"late\",\"order_id\":\"XZ-3403\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_VERIFIED",
+      "id": 59,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8899",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1599.7683000005054,
+      "repair_attempts": null,
+      "schema_valid": false,
+      "correct": false,
+      "fields": {},
+      "model_calls": null,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "error": "verify failed for 't': assertion 't.route != \"CBZ\" || t.issue == \"damaged\"' is false (value={\"issue\":\"wrong_item\",\"order_id\":\"XZ-8899\",\"priority\":\"urgent\",\"route\":\"CBZ\"})",
+      "kind": "refused"
+    },
+    {
+      "arm": "RAW_PLAIN",
+      "id": 59,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8899",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1000.9850999995251,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8899",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-8899\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "RAW_GRAMMAR",
+      "id": 59,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8899",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1067.5737999990815,
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8899",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "raw": "{\"issue\":\"wrong_item\",\"order_id\":\"XZ-8899\",\"priority\":\"urgent\",\"route\":\"CBZ\"}",
+      "kind": "ok"
+    },
+    {
+      "arm": "ASTER_SCHEMA",
+      "id": 59,
+      "issue_class": "damaged",
+      "expected": {
+        "order_id": "XZ-8899",
+        "issue": "damaged",
+        "route": "CBZ",
+        "priority": "urgent"
+      },
+      "dur_ms": 1042.6434000000881,
+      "repair_attempts": 0,
+      "schema_valid": true,
+      "correct": false,
+      "fields": {
+        "order_id": true,
+        "issue": false,
+        "route": true,
+        "priority": true
+      },
+      "result": {
+        "issue": "wrong_item",
+        "order_id": "XZ-8899",
+        "priority": "urgent",
+        "route": "CBZ"
+      },
+      "kind": "ok",
+      "model_calls": 1,
+      "prompt_tokens": 317,
+      "completion_tokens": 27
+    }
+  ]
+}

@@ -250,6 +250,57 @@ produced **0 semantic hits and 0 false hits** (the conservative lexical gate ref
 under-similar probes rather than guessing; only 4/8 safety probes were answered correctly
 by the mock baseline).
 
+## Fresh unseen real-world task: returns triage (v0.6.0, 2026-12-15, `scripts/fresh_realworld_eval.py`)
+
+Task generated at run time from a fresh random seed: invented company (Dresdeav
+Outfitters), product catalogue, order IDs (`XZ-####`), four random route codes
+(damaged→CBZ, wrong_item→X5R, late→XGU, other→QVL), policy and 60 balanced customer
+emails; not from any public dataset or prior fixture (`fixtures/fresh_realworld_dataset.json`,
+scenario `fresh-20261215T155503Z-cfa6`). Ground truth comes from the generator. Same
+model/backend/prompt bytes for all arms (Ollama `/v1/chat/completions`, temperature 0,
+max_tokens 256, repeat_penalty 1.1), warmups excluded, arm order rotated per example.
+
+| Model | Arm | Correct | Valid / returned | Silent wrong | Refused | Invalid | Precision of returned | Mean ms | Median ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen2.5-0.5B-Instruct | RAW_PLAIN | 10/60 (16.7%) | 56/60 | 46 | 0 | 4 | 17.9% | 995.9 | 919.9 | 1332.0 |
+| Qwen2.5-0.5B-Instruct | RAW_GRAMMAR | 15/60 (25.0%) | 60/60 | 45 | 0 | 0 | 25.0% | 1015.5 | 932.6 | 1420.1 |
+| Qwen2.5-0.5B-Instruct | ASTER_SCHEMA | 15/60 (25.0%) | 60/60 | 45 | 0 | 0 | 25.0% | 1051.2 | 957.1 | 1320.5 |
+| Qwen2.5-0.5B-Instruct | **ASTER_VERIFIED** | 15/60 (25.0%) | 18/60 | **3** | **42** | 0 | **83.3%** | 1029.9 | 944.1 | 1374.9 |
+| SmolLM2-360M (`smol-aster`) | RAW_PLAIN | 5/60 (8.3%) | 14/60 | 9 | 0 | 46 | 35.7% | 2578.7 | 2792.2 | 6837.4 |
+| SmolLM2-360M (`smol-aster`) | RAW_GRAMMAR | 15/60 (25.0%) | 60/60 | 45 | 0 | 0 | 25.0% | 1206.4 | 1102.6 | 1657.7 |
+| SmolLM2-360M (`smol-aster`) | ASTER_SCHEMA | 15/60 (25.0%) | 60/60 | 45 | 0 | 0 | 25.0% | 1267.6 | 1174.6 | 1677.5 |
+| SmolLM2-360M (`smol-aster`) | **ASTER_VERIFIED** | 15/60 (25.0%) | 36/60 | **21** | **24** | 0 | **41.7%** | 1267.2 | 1171.2 | 1707.6 |
+
+- Definitions: *valid/returned* = schema-valid records delivered; *silent wrong* =
+  schema-valid record with a wrong field (dangerous, no error raised); *refused* =
+  ASTER `verify` rejected a policy-invariant violation with a loud error; *invalid* =
+  unparseable/schema-invalid raw output. *Precision of returned* = correct / returned.
+- RAW_GRAMMAR vs ASTER_SCHEMA: identical model outputs on 59/60 (Qwen) and 52/60
+  (SmolLM) examples (Ollama slot nondeterminism); repair fired 0 times. ASTER_SCHEMA
+  adds +3.5% / +5.1% mean latency and matches raw grammar's accuracy exactly.
+- ASTER_VERIFIED runs the same 60 inference calls as ASTER_SCHEMA (verify is
+  post-inference); daemon error responses omit usage, so token totals are captured only
+  for returned rows (Qwen 5,742/493; SmolLM 12,717/1,346). Returned/refused: 18/42
+  (Qwen), 36/24 (SmolLM).
+- Verify caught: Qwen 36 route/issue mismatches (`route CBZ` on non-damaged issues),
+  3 late-route mismatches, 3 wrong_item-priority mismatches. Remaining 3 silent wrong
+  were internally consistent `other`→`wrong_item` misclassifications. SmolLM: 21
+  wrong_item-priority + 3 route mismatches refused; 21 silent wrong were internally
+  consistent (expected classes: `late` 14, `other` 7).
+- Exact paired McNemar on correctness, ASTER_VERIFIED vs RAW_GRAMMAR: 15 both / 0 only
+  ASTER / 0 only raw / 45 neither, p=1.0 (same 15 correct answers; all 15 survive
+  verify). ASTER_VERIFIED vs RAW_PLAIN: 5 only ASTER / 0 only raw on Qwen (both 10,
+  neither 45, p=0.0625) and 10 only ASTER / 0 only raw on SmolLM (both 5, neither 45,
+  p=0.002); RAW_GRAMMAR vs RAW_PLAIN has the same discordant counts.
+- Reading: on this fresh task the tiny models are weak (25% accuracy). Raw
+  llama+grammar and ASTER deliver the same correct answers; ASTER's verify cuts silently
+  delivered wrong records 45→3 (−93%, Qwen) and 45→21 (−53%, SmolLM), raising precision
+  of returned records from 25% to 83.3% / 41.7% at +1.4–5.0% mean latency over raw
+  grammar, at the cost of explicit refusals that need fallback. Raw plain without
+  grammar is far worse (especially SmolLM: 14/60 valid, p95 6.8 s from degenerate
+  generation). ASTER is the better execution layer; equivalent guards in raw llama.cpp
+  would have to be hand-written.
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +
