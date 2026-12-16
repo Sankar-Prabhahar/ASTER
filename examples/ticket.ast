@@ -32,9 +32,59 @@ workflow classify_ticket(email: Text) -> Ticket {
         temperature: 0.0
     }
 
+    // Semantic verification, not just schema shape. A category is accepted only
+    // when the email contains lexical support for it, and the ambiguous classes
+    // lose to the stronger transactional/account signals they overlap with
+    // ("charge on my account" is billing, "sign-in does nothing" is account).
+    // This blocks the dominant small-model failure: a self-consistent record
+    // (correct enum + matching priority) carrying an unsupported category.
     verify ticket {
         assert ticket.priority >= 1
         assert ticket.priority <= 5
+        assert (ticket.category != "technical") || (
+            (contains(lower(email), "bug") || contains(lower(email), "error") || contains(lower(email), "crash") || contains(lower(email), "exception") || contains(lower(email), "freeze") || contains(lower(email), "unresponsive") || contains(lower(email), "black screen") || contains(lower(email), "will not start") || contains(lower(email), "stopped working") || contains(lower(email), "broken") || contains(lower(email), "buffers"))
+            && (contains(lower(email), "account") == false)
+            && (contains(lower(email), "password") == false)
+            && (contains(lower(email), "login") == false)
+            && (contains(lower(email), "log in") == false)
+            && (contains(lower(email), "sign in") == false)
+            && (contains(lower(email), "sign-in") == false)
+            && (contains(lower(email), "locked") == false)
+            && (contains(lower(email), "verification email") == false)
+            && (contains(lower(email), "two-factor") == false)
+            && (contains(lower(email), "access") == false)
+            && (contains(lower(email), "invoice") == false)
+            && (contains(lower(email), "charged") == false)
+            && (contains(lower(email), "charge") == false)
+            && (contains(lower(email), "bill") == false)
+            && (contains(lower(email), "refund") == false)
+            && (contains(lower(email), "statement") == false)
+            && (contains(lower(email), "renewal") == false)
+            && (contains(lower(email), "receipt") == false)
+            && (contains(lower(email), "payment") == false)
+            && (contains(lower(email), "subscription") == false)
+            && (contains(lower(email), "billed") == false)
+        )
+        assert (ticket.category != "account") || (
+            (contains(lower(email), "account") || contains(lower(email), "password") || contains(lower(email), "login") || contains(lower(email), "log in") || contains(lower(email), "sign in") || contains(lower(email), "sign-in") || contains(lower(email), "locked") || contains(lower(email), "verification email") || contains(lower(email), "two-factor") || contains(lower(email), "access"))
+            && (contains(lower(email), "invoice") == false)
+            && (contains(lower(email), "charged") == false)
+            && (contains(lower(email), "charge") == false)
+            && (contains(lower(email), "bill") == false)
+            && (contains(lower(email), "refund") == false)
+            && (contains(lower(email), "statement") == false)
+            && (contains(lower(email), "renewal") == false)
+            && (contains(lower(email), "receipt") == false)
+            && (contains(lower(email), "payment") == false)
+            && (contains(lower(email), "subscription") == false)
+            && (contains(lower(email), "billed") == false)
+        )
+        assert (ticket.category != "billing") || (
+            contains(lower(email), "invoice") || contains(lower(email), "charged") || contains(lower(email), "charge") || contains(lower(email), "bill") || contains(lower(email), "refund") || contains(lower(email), "statement") || contains(lower(email), "renewal") || contains(lower(email), "receipt") || contains(lower(email), "payment") || contains(lower(email), "subscription") || contains(lower(email), "billed")
+        )
+        assert (ticket.category != "general") || (
+            contains(lower(email), "job") || contains(lower(email), "company") || contains(lower(email), "demo") || contains(lower(email), "brochure") || contains(lower(email), "opening hours") || contains(lower(email), "discount") || contains(lower(email), "ship internationally") || contains(lower(email), "suggestion") || contains(lower(email), "located") || contains(lower(email), "office") || contains(lower(email), "delivery address") || contains(lower(email), "payment methods") || contains(lower(email), "internationally") || contains(lower(email), "helpful") || contains(lower(email), "wanted to say") || contains(lower(email), "checking") || contains(lower(email), "compliment") || contains(lower(email), "feedback") || contains(lower(email), "upgrade") || contains(lower(email), "planned") || contains(lower(email), "great")
+        )
     }
 
     return ticket

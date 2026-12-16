@@ -304,6 +304,50 @@ max_tokens 256, repeat_penalty 1.1), warmups excluded, arm order rotated per exa
   generation). ASTER is the better execution layer; equivalent guards in raw llama.cpp
   would have to be hand-written.
 
+## Four-arm Cognitive JIT, dataset600 (2026-12-16, `scripts/jit_verify_bench.py`)
+
+Pre-set acceptable accuracy-loss margin: **5 percentage points**, declared in the
+script before any results. Protocol: dataset600 train 300 → content-recorded
+`confirmed` traces only (189/300 succeeded); val 148 → 20-example holdout gate +
+calibration (106 accepted, 0 errors, one-sided 95% Clopper–Pearson UCB 2.79% ≤ 5%,
+τ=2, trained_on=80); test 152 measured once, never used for learning. Arms rotated per
+example; identical model (Qwen2.5-0.5B-Instruct via Ollama `/v1`), prompt, schema,
+temperature 0. This is a **template-mixed** split and is not combined with the
+60-task returns-triage numbers above: different task, labels, and protocol.
+
+| Arm | Correct | Accepted (precision) | Refused | Deterministic (0 calls) | False deterministic | True calls* | Mean / median / p95 ms |
+|---|---|---|---|---|---|---|---|
+| RAW_GRAMMAR | 101/152 (66.4%) | 152 (66.4%) | 0 | 0 | — | 152 | 951 / 857 / 1654 |
+| ASTER_VERIFIED | 101/152 (66.4%) | 101 (100%) | 51 | 0 | — | 152 | 956 / 857 / 1639 |
+| ASTER_JIT | 105/152 (69.1%) | 152 (69.1%) | 0 | 23 (15.1%) | 0/23 | 129 | 844 / 768 / 1736 |
+| ASTER_JIT_VERIFY | 106/152 (69.7%) | 106 (100%) | 46 | 23 (15.1%) | 0/23 | 129 | 837 / 785 / 1781 |
+
+\* The raw fixture (`fixtures/jit_verify_bench_results.json`) reports VERIFIED=101 and
+JIT_VERIFY=83 `model_calls` because daemon error rows carry `model_calls: None`. A
+verify refusal occurs *after* its inference call, so true call counts are 152 and 129.
+Do not quote the fixture's raw sums for those arms.
+
+- **Verdict vs pre-set margin: PASS.** JIT+verify 69.7% vs ASTER verified 66.4% is
+  +3.3 pts, inside the 5-pt loss allowance. Holdout gate: 14/20 passed, fallback
+  0.30, false-deterministic 0.0 (both artifacts, certified).
+- Exact paired McNemar on correctness: JIT vs VERIFIED 100 both / 5 only-JIT / 1
+  only-verified / 46 neither, p=0.109; JIT_VERIFY vs VERIFIED 101/5/0/46, p=0.03125
+  uncorrected (not significant after Bonferroni over 3 comparisons, α=0.0167; only 5
+  discordant pairs); RAW vs VERIFIED 101/0/0/51, p=1.0 — verified mode's correct set
+  is identical to raw grammar's (verify turns wrong answers into refusals).
+- **0/23 false-deterministic is not proof of ≤5% risk:** the one-sided 95%
+  Clopper–Pearson upper bound for 0/23 is 12.2%. The ≤5% statement rests on the
+  calibration sample (0/106, UCB 2.79%).
+- **Economics:** deterministic execution saved 23 calls per 152 requests (0.151
+  calls/request). Collection alone cost 300 train inferences, so break-even is
+  ≈300/0.151 ≈ 1,980 requests — before the 49 s compile and calibration calls. At
+  N=152 this run is net-negative by ≈277 calls. Never report collection as 0.
+- Mean latency improves ~12% in JIT arms; p95 does not (1736–1781 vs 1639–1654 ms),
+  so no tail-latency claim.
+- Template-mixed, not template-disjoint, and a single run on one backend: the
+  certified v2 numbers in section 6 of `docs/AUDIT.md` (19/243 deterministic,
+  50.6% vs 49.4%, p=0.125) remain the honest out-of-distribution ceiling.
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +

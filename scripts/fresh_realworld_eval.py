@@ -207,7 +207,21 @@ def build_scenario(seed, n):
     }
 
 
-def make_workflow(scn, verified):
+DAMAGED_KW = ["crack", "broken", "dented", "crushed", "shattered", "leaking",
+              "damaged", "snapped", "defective", "faulty", "torn"]
+WRONG_KW = ["wrong", "instead", "different", "only one", "ordered three",
+            "ordered two", "missing", "quantity", "fewer", "not what i ordered",
+            "short"]
+LATE_KW = ["late", "delayed", "delay", "missed", "still waiting", "not arrived",
+           "has not arrived", "haven't received", "still missing",
+           "supposed to arrive", "promised", "never arrived", "no delivery"]
+
+
+def _any_kw(words):
+    return " || ".join(f'contains(lower(email), "{w}")' for w in words)
+
+
+def make_workflow(scn, mode="none"):
     codes = scn["route_by_issue"]
     enum_codes = " ".join(scn["route_codes"])
     lookup = "\n".join(
@@ -215,8 +229,8 @@ def make_workflow(scn, verified):
         f'        assert (t.route != "{codes[issue]}") || (t.issue == "{issue}")'
         for issue in ISSUES
     )
-    verify_block = ""
-    if verified:
+    verify_lines = []
+    if mode in ("policy", "strict"):
         # Policy invariants that schema/grammar cannot express.
         prio = "\n".join([
             '        assert (t.issue != "damaged") || (t.priority == "urgent")',
@@ -226,13 +240,28 @@ def make_workflow(scn, verified):
             '        assert (t.priority != "urgent") || (t.issue == "damaged") || (t.issue == "late")',
             '        assert (t.priority != "normal") || (t.issue == "wrong_item") || (t.issue == "other")',
         ])
-        verify_block = (
-            "verify t {\n"
-            "        assert contains(email, t.order_id)\n"
-            f"{lookup}\n"
-            f"{prio}\n"
-            "    }"
-        )
+        verify_lines.append("        assert contains(email, t.order_id)")
+        verify_lines.append(lookup)
+        verify_lines.append(prio)
+    if mode == "strict":
+        # Semantic support: the predicted issue must be backed by wording in the
+        # email, and "other" must not be used when a concrete issue is described.
+        # This is the lexical verifier measured offline before it was implemented.
+        id_lens = {len(e["expected"]["order_id"]) for e in scn["examples"]}
+        if len(id_lens) == 1:
+            verify_lines.append(
+                f'        assert length(t.order_id) == {next(iter(id_lens))}'
+            )
+        verify_lines.append(f'        assert (t.issue != "damaged") || ({_any_kw(DAMAGED_KW)})')
+        verify_lines.append(f'        assert (t.issue != "wrong_item") || ({_any_kw(WRONG_KW)})')
+        verify_lines.append(f'        assert (t.issue != "late") || ({_any_kw(LATE_KW)})')
+        for w in DAMAGED_KW + WRONG_KW + LATE_KW:
+            verify_lines.append(
+                f'        assert (t.issue != "other") || (contains(lower(email), "{w}") == false)'
+            )
+    verify_block = ""
+    if verify_lines:
+        verify_block = "verify t {\n" + "\n".join(verify_lines) + "\n    }"
     template = f'''provider local = openai_compatible {{
     endpoint: env("ASTER_BASE_URL")
     model: env("ASTER_MODEL")
@@ -499,8 +528,9 @@ def main():
         print(f"generated NEW unseen scenario {scn['scenario_id']} (seed={seed}, {len(scn['examples'])} examples)", flush=True)
     SCHEMA_FOR_REQUEST[0] = scn["schema"]
     system = aster_system_prompt(scn)
-    source_plain = make_workflow(scn, verified=False)
-    source_verified = make_workflow(scn, verified=True)
+    source_plain = make_workflow(scn, "none")
+    source_verified = make_workflow(scn, "policy")
+    source_strict = make_workflow(scn, "strict")
 
     if args.dry_run:
         print("company:", scn["company"])
@@ -510,7 +540,7 @@ def main():
         print("system prompt:", system[:400], "...")
         tmpdir = Path(os.environ.get("TEMP", str(ROOT))) / "aster-fresh-preflight"
         tmpdir.mkdir(parents=True, exist_ok=True)
-        for name, src in [("plain", source_plain), ("verified", source_verified)]:
+        for name, src in [("plain", source_plain), ("verified", source_verified), ("strict", source_strict)]:
             f = tmpdir / f"triage_{name}.ast"
             f.write_text(src, encoding="utf-8")
             p = subprocess.run([BIN, "check", str(f)], capture_output=True, text=True, cwd=str(ROOT))
@@ -520,7 +550,7 @@ def main():
     # preflight type check of both workflows
     tmpdir = Path(os.environ.get("TEMP", str(ROOT))) / "aster-fresh-preflight"
     tmpdir.mkdir(parents=True, exist_ok=True)
-    for name, src in [("plain", source_plain), ("verified", source_verified)]:
+    for name, src in [("plain", source_plain), ("verified", source_verified), ("strict", source_strict)]:
         f = tmpdir / f"triage_{name}.ast"
         f.write_text(src, encoding="utf-8")
         p = subprocess.run([BIN, "check", str(f)], capture_output=True, text=True, cwd=str(ROOT))
@@ -540,7 +570,7 @@ def main():
     for k in ("ASTER_PROFILE", "ASTER_JIT_DEBUG_RULES"):
         env.pop(k, None)
 
-    arms = ["RAW_PLAIN", "RAW_GRAMMAR", "ASTER_SCHEMA", "ASTER_VERIFIED"]
+    arms = ["RAW_PLAIN", "RAW_GRAMMAR", "ASTER_SCHEMA", "ASTER_VERIFIED", "ASTER_STRICT"]
     rows = []
     daemon = Daemon(args.port, env)
     try:
@@ -554,6 +584,7 @@ def main():
         raw_chat(system, wemail, True, args.model)
         daemon.run(source_plain, wemail)
         daemon.run(source_verified, wemail)
+        daemon.run(source_strict, wemail)
 
         t_start = time.time()
         for ex in scn["examples"]:
@@ -573,16 +604,19 @@ def main():
                     rec["completion_tokens"] = res.get("completion_tokens")
                     if not res["ok_http"]:
                         rec.update({"kind": "error", "error": res["error"],
-                                    "schema_valid": False, "correct": False, "fields": {}})
+                                    "schema_valid": False, "correct": False,
+                                    "false_accept": False, "fields": {}})
                     else:
                         v = extract_json(res["content"])
                         g = grade(v, expected, scn)
                         rec.update(g)
+                        rec["false_accept"] = bool(g["schema_valid"] and not g["correct"])
                         rec["result"] = v if isinstance(v, dict) else None
                         rec["raw"] = res["content"][:500]
                         rec["kind"] = "ok" if g["schema_valid"] else "invalid"
                 else:
-                    src = source_plain if arm == "ASTER_SCHEMA" else source_verified
+                    src = {"ASTER_SCHEMA": source_plain, "ASTER_VERIFIED": source_verified,
+                           "ASTER_STRICT": source_strict}[arm]
                     status, body, dur = daemon.run(src, email)
                     rec["dur_ms"] = dur
                     rec["repair_attempts"] = body.get("repair_attempts") if isinstance(body, dict) else None
@@ -590,6 +624,7 @@ def main():
                         v = body.get("result")
                         g = grade(v, expected, scn)
                         rec.update(g)
+                        rec["false_accept"] = bool(g["schema_valid"] and not g["correct"])
                         rec["result"] = v if isinstance(v, dict) else None
                         rec["kind"] = "ok" if g["schema_valid"] else "invalid"
                         rec["model_calls"] = body.get("model_calls")
@@ -599,7 +634,8 @@ def main():
                         err = str(body.get("error", "")) if isinstance(body, dict) else str(body)
                         # Daemon error responses do not carry usage; leave counts unknown
                         # (never record a false zero) - verify runs after inference succeeded.
-                        rec.update({"schema_valid": False, "correct": False, "fields": {},
+                        rec.update({"schema_valid": False, "correct": False,
+                                    "false_accept": False, "fields": {},
                                     "model_calls": None, "prompt_tokens": None,
                                     "completion_tokens": None, "error": err[:500],
                                     "kind": "refused" if "verify failed" in err else "error"})
@@ -614,6 +650,8 @@ def main():
         comparisons.append(mcnemar_from_rows(rows, a, "RAW_PLAIN", "correct"))
     comparisons.append(mcnemar_from_rows(rows, "ASTER_VERIFIED", "RAW_GRAMMAR", "correct"))
     comparisons.append(mcnemar_from_rows(rows, "ASTER_VERIFIED", "RAW_GRAMMAR", "schema_valid"))
+    comparisons.append(mcnemar_from_rows(rows, "ASTER_STRICT", "ASTER_VERIFIED", "correct"))
+    comparisons.append(mcnemar_from_rows(rows, "ASTER_STRICT", "ASTER_VERIFIED", "false_accept"))
 
     out = {
         "scenario_id": scn["scenario_id"],
@@ -627,7 +665,8 @@ def main():
             "prompt": "Byte-identical system+user prompts for RAW arms and ASTER (seen in aster_system_prompt); temperature 0, max_tokens 256, repeat_penalty 1.1.",
             "arms": ["RAW_PLAIN = raw /v1 plain prompt", "RAW_GRAMMAR = raw /v1 + json_schema grammar",
                      "ASTER_SCHEMA = ASTER daemon workflow (grammar + schema validation + 1 bounded repair)",
-                     "ASTER_VERIFIED = ASTER_SCHEMA + verify policy invariants (order_id substring, issue<->route table, issue<->priority table); verify failure = loud refusal"],
+                     "ASTER_VERIFIED = ASTER_SCHEMA + verify policy invariants (order_id substring, issue<->route table, issue<->priority table); verify failure = loud refusal",
+                     "ASTER_STRICT = ASTER_VERIFIED + lexical support for the issue (damaged/wrong_item/late wording; 'other' rejected when a concrete issue is described) and exact order-id length; verify failure = loud refusal"],
             "latency": "wall clock per request including HTTP/daemon overhead; warmup calls excluded; arm order rotated per example; all requests counted (errors included).",
             "definitions": {
                 "correct": "returned a schema-valid record matching all 4 ground-truth fields",

@@ -149,6 +149,9 @@ pub fn execute(
     let max_model_calls = graph.budget.max_model_calls.unwrap_or(i64::MAX);
     let max_in_tokens = graph.budget.max_input_tokens.unwrap_or(i64::MAX);
     let max_out_tokens = graph.budget.max_output_tokens.unwrap_or(i64::MAX);
+    // One shared, atomic reservation counter per workflow. Every provider HTTP
+    // attempt must reserve before it is sent; parallel nodes cannot overspend.
+    let call_budget = CallBudget::new(max_model_calls, max_in_tokens, max_out_tokens);
     let deadline = Deadline::new(start, timeout_ms);
 
     // Durable execution: load checkpoint (completed nodes are skipped on resume,
@@ -257,7 +260,6 @@ pub fn execute(
 
     let mut env: BTreeMap<String, Value> = BTreeMap::new();
     let mut node_values: HashMap<usize, Value> = HashMap::new();
-    let mut model_calls: i64 = 0;
     let mut prompt_tokens: Option<i64> = None;
     let mut completion_tokens: Option<i64> = None;
     let mut node_traces: Vec<NodeTrace> = Vec::new();
@@ -343,7 +345,6 @@ pub fn execute(
                 }
                 NodeKind::LearnedInfer => {
                     let t0 = Instant::now();
-                    let remaining_calls = max_model_calls.saturating_sub(model_calls);
                     let (v, used_fallback, lpt, lct, prof) = execute_learned(
                         node,
                         &env,
@@ -351,41 +352,20 @@ pub fn execute(
                         cfg.force_mock,
                         graph.budget.max_output_tokens,
                         deadline,
-                        max_model_calls,
-                        remaining_calls,
+                        &call_budget,
                     )?;
                     if used_fallback {
-                        let used = prof.as_ref().map(|p| p.model_calls).unwrap_or(0);
-                        model_calls += used;
-                        if model_calls > max_model_calls {
-                            failed = Some(format!(
-                                "budget exceeded: max_model_calls={} exceeded (used {})",
-                                max_model_calls, model_calls
-                            ));
-                            break 'outer;
-                        }
                         if let Some(x) = lpt {
-                            prompt_tokens = Some(prompt_tokens.unwrap_or(0) + x);
+                            prompt_tokens = Some(prompt_tokens.unwrap_or(0).saturating_add(x));
                         }
                         if let Some(x) = lct {
-                            completion_tokens = Some(completion_tokens.unwrap_or(0) + x);
+                            completion_tokens =
+                                Some(completion_tokens.unwrap_or(0).saturating_add(x));
                         }
-                        if prompt_tokens.unwrap_or(0) > max_in_tokens {
-                            failed = Some(format!(
-                                "budget exceeded: max_input_tokens={} exceeded (used {})",
-                                max_in_tokens,
-                                prompt_tokens.unwrap_or(0)
-                            ));
-                            break 'outer;
-                        }
-                        if completion_tokens.unwrap_or(0) > max_out_tokens {
-                            failed = Some(format!(
-                                "budget exceeded: max_output_tokens={} exceeded (used {})",
-                                max_out_tokens,
-                                completion_tokens.unwrap_or(0)
-                            ));
-                            break 'outer;
-                        }
+                    }
+                    if let Some(e) = call_budget.check() {
+                        failed = Some(e);
+                        break 'outer;
                     }
                     if let Some(var) = &node.var {
                         env.insert(var.clone(), v.clone());
@@ -510,13 +490,6 @@ pub fn execute(
         }
         // Execute heavy nodes concurrently in bounded chunks
         if !heavy.is_empty() {
-            if model_calls + heavy_required(&graph.nodes, &heavy) > max_model_calls {
-                failed = Some(format!(
-                    "budget exceeded: max_model_calls={} would be exceeded",
-                    max_model_calls
-                ));
-                break;
-            }
             for &nid in &heavy {
                 let node = &graph.nodes[nid];
                 if let Some(e) = &node.input_expr {
@@ -541,20 +514,21 @@ pub fn execute(
             for chunk in heavy.chunks(chunk_size) {
                 if let Err(e) = deadline.remaining() {
                     failed = Some(e);
+                    call_budget.cancel();
                     break 'outer;
                 }
-                let required = heavy_required(&graph.nodes, chunk);
-                if model_calls + required > max_model_calls {
-                    failed = Some(format!(
-                        "budget exceeded: max_model_calls={} would be exceeded",
-                        max_model_calls
-                    ));
+                if call_budget.is_cancelled() {
+                    failed = Some(
+                        "budget exceeded: workflow cancelled by a parallel budget failure"
+                            .to_string(),
+                    );
                     break 'outer;
                 }
                 if first_heavy_ms.is_none() {
                     first_heavy_ms = Some(start.elapsed().as_secs_f64() * 1000.0);
                 }
                 let chunk_deadline = deadline;
+                let budget_ref = &call_budget;
                 let results: Vec<(
                     usize,
                     Result<(Value, Option<i64>, Option<i64>, NodeProfile, f64), String>,
@@ -575,6 +549,7 @@ pub fn execute(
                                     cfg.force_mock,
                                     graph.budget.max_output_tokens,
                                     chunk_deadline,
+                                    budget_ref,
                                 );
                                 (r, t0.elapsed().as_secs_f64() * 1000.0)
                             }),
@@ -594,43 +569,26 @@ pub fn execute(
                     match res {
                         Ok((v, pt, ct, prof, dur)) => {
                             if deadline.expired() {
+                                call_budget.cancel();
                                 failed = Some(format!(
                                     "workflow timeout after {}ms budget exceeded",
                                     timeout_ms
                                 ));
                                 break 'outer;
                             }
+                            if let Some(e) = call_budget.check() {
+                                call_budget.cancel();
+                                failed = Some(e);
+                                break 'outer;
+                            }
                             governor_observe(dur);
                             total_repair_attempts += prof.repair_attempts;
-                            model_calls += prof.model_calls;
-                            if model_calls > max_model_calls {
-                                failed = Some(format!(
-                                    "budget exceeded: max_model_calls={} exceeded (used {})",
-                                    max_model_calls, model_calls
-                                ));
-                                break 'outer;
-                            }
                             if let Some(x) = pt {
-                                prompt_tokens = Some(prompt_tokens.unwrap_or(0) + x);
+                                prompt_tokens = Some(prompt_tokens.unwrap_or(0).saturating_add(x));
                             }
                             if let Some(x) = ct {
-                                completion_tokens = Some(completion_tokens.unwrap_or(0) + x);
-                            }
-                            if prompt_tokens.unwrap_or(0) > max_in_tokens {
-                                failed = Some(format!(
-                                    "budget exceeded: max_input_tokens={} exceeded (used {})",
-                                    max_in_tokens,
-                                    prompt_tokens.unwrap_or(0)
-                                ));
-                                break 'outer;
-                            }
-                            if completion_tokens.unwrap_or(0) > max_out_tokens {
-                                failed = Some(format!(
-                                    "budget exceeded: max_output_tokens={} exceeded (used {})",
-                                    max_out_tokens,
-                                    completion_tokens.unwrap_or(0)
-                                ));
-                                break 'outer;
+                                completion_tokens =
+                                    Some(completion_tokens.unwrap_or(0).saturating_add(x));
                             }
                             if let Some(var) = &node.var {
                                 env.insert(var.clone(), v.clone());
@@ -643,6 +601,7 @@ pub fn execute(
                             }
                         }
                         Err(e) => {
+                            call_budget.cancel();
                             failed = Some(if deadline.expired() {
                                 format!("workflow timeout after {}ms budget exceeded", timeout_ms)
                             } else {
@@ -683,6 +642,9 @@ pub fn execute(
         }
     }
 
+    // Authoritative call count: every reservation, including failed/fallback
+    // attempts, is counted exactly once. Node profiles remain per-node detail.
+    let model_calls = call_budget.used_calls();
     let duration_ms = start.elapsed().as_secs_f64() * 1000.0;
     let success = failed.is_none();
     // Content recording (opt-in): attach input/output values for trace compilation.
@@ -993,8 +955,7 @@ fn execute_learned(
     force_mock: bool,
     budget_max_out: Option<i64>,
     deadline: Deadline,
-    max_model_calls: i64,
-    remaining_calls: i64,
+    budget: &CallBudget,
 ) -> Result<(Value, bool, Option<i64>, Option<i64>, Option<NodeProfile>), String> {
     let rules = node
         .learned_rules
@@ -1115,12 +1076,6 @@ fn execute_learned(
     }
     // Fallback: original provider inference (same node, kind flipped to Infer).
     // Per-node max_output_tokens is carried on the node and honored by execute_heavy.
-    if remaining_calls <= 0 {
-        return Err(format!(
-            "budget exceeded: max_model_calls={} would be exceeded",
-            max_model_calls
-        ));
-    }
     deadline.remaining()?;
     let mut fallback_node = node.clone();
     fallback_node.kind = NodeKind::Infer;
@@ -1131,14 +1086,9 @@ fn execute_learned(
         force_mock,
         budget_max_out,
         deadline,
+        budget,
     )?;
     Ok((v, true, pt, ct, Some(prof)))
-}
-
-fn heavy_required(nodes: &[Node], ids: &[usize]) -> i64 {
-    ids.iter()
-        .filter(|&&nid| matches!(nodes[nid].kind, NodeKind::Infer | NodeKind::Decide))
-        .count() as i64
 }
 
 #[allow(clippy::type_complexity)]
@@ -1149,6 +1099,7 @@ fn execute_heavy(
     force_mock: bool,
     budget_max_out: Option<i64>,
     deadline: Deadline,
+    budget: &CallBudget,
 ) -> Result<(Value, Option<i64>, Option<i64>, NodeProfile), String> {
     deadline.remaining()?;
     match node.kind {
@@ -1212,15 +1163,24 @@ fn execute_heavy(
                         temp,
                         call_max_out,
                         Some(remaining),
+                        Some(budget),
                     ) {
                         Ok(c) => c,
                         Err(e) => {
+                            // Budget/cancellation is terminal: never retry another
+                            // provider after the shared allowance is gone.
+                            if e.starts_with("budget exceeded") {
+                                return Err(e);
+                            }
                             last_err = format!("infer failed (attempt {}): {}", attempt, e);
                             break;
                         }
                     };
                     attempts_made += 1;
                     total_calls += c.model_calls;
+                    if let Some(e) = budget.check() {
+                        return Err(e);
+                    }
                     let prof = NodeProfile {
                         prompt_ms: c.prompt_ms,
                         schema_ms: c.schema_ms,
@@ -1310,8 +1270,17 @@ fn execute_heavy(
             let input_val = eval_expr(&input_expr, env)?;
             let remaining = deadline.remaining()?;
             let c = provider
-                .complete_choice(&input_val, &node.choices, Some(remaining))
-                .map_err(|e| format!("decide failed: {}", e))?;
+                .complete_choice(&input_val, &node.choices, Some(remaining), Some(budget))
+                .map_err(|e| {
+                    if e.starts_with("budget exceeded") {
+                        e
+                    } else {
+                        format!("decide failed: {}", e)
+                    }
+                })?;
+            if let Some(e) = budget.check() {
+                return Err(e);
+            }
             let prof = NodeProfile {
                 prompt_ms: c.prompt_ms,
                 schema_ms: c.schema_ms,

@@ -1,0 +1,966 @@
+{
+  "qwen2.5-0.5b": {
+    "n": 60,
+    "policies": {
+      "current": {
+        "summary": {
+          "n": 60,
+          "accepted": 18,
+          "correct_accepted": 15,
+          "silent_wrong": 3,
+          "precision_pct": 83.3,
+          "coverage_pct": 30.0,
+          "refused": 42,
+          "correct_refused": 26,
+          "recoverable_refusals": 26,
+          "accepted_wrong_issue": 3
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 4,
+            "correct": 4
+          },
+          "late": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "other": {
+            "n": 15,
+            "accepted": 3,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 11,
+            "correct": 11
+          }
+        }
+      },
+      "keyword": {
+        "summary": {
+          "n": 60,
+          "accepted": 15,
+          "correct_accepted": 15,
+          "silent_wrong": 0,
+          "precision_pct": 100.0,
+          "coverage_pct": 25.0,
+          "refused": 45,
+          "correct_refused": 26,
+          "recoverable_refusals": 26,
+          "accepted_wrong_issue": 0
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 4,
+            "correct": 4
+          },
+          "late": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "other": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 11,
+            "correct": 11
+          }
+        }
+      },
+      "keyword_norm": {
+        "summary": {
+          "n": 60,
+          "accepted": 41,
+          "correct_accepted": 41,
+          "silent_wrong": 0,
+          "precision_pct": 100.0,
+          "coverage_pct": 68.3,
+          "refused": 19,
+          "correct_refused": 0,
+          "recoverable_refusals": 0,
+          "accepted_wrong_issue": 0
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          },
+          "late": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          },
+          "other": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 11,
+            "correct": 11
+          }
+        }
+      },
+      "norm_only": {
+        "summary": {
+          "n": 60,
+          "accepted": 60,
+          "correct_accepted": 41,
+          "silent_wrong": 19,
+          "precision_pct": 68.3,
+          "coverage_pct": 100.0,
+          "refused": 0,
+          "correct_refused": 0,
+          "recoverable_refusals": 0,
+          "accepted_wrong_issue": 19
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          },
+          "late": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          },
+          "other": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 11
+          }
+        }
+      }
+    },
+    "keyword_norm_cases": {
+      "wrong_accepted": [],
+      "recovered": [
+        {
+          "id": 0,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-6528",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-6528",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 1,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-8348",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-8348",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 4,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-8636",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-8636",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 5,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-9338",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-9338",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 10,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-5812",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-5812",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 15,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-2393",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-2393",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 17,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-2172",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-2172",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 18,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-8415",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-8415",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 20,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-1228",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-1228",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 21,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-6835",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-6835",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 23,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-2267",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-2267",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 25,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-1436",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-1436",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 26,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-4296",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-4296",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 30,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-1528",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-1528",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 31,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-2589",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-2589",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 32,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-6996",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-6996",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 34,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-1121",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-1121",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 35,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-2879",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-2879",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 40,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-9166",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-9166",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 46,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-6980",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-6980",
+            "priority": "normal",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 47,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-4852",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-4852",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 50,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-2825",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-2825",
+            "priority": "normal",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 53,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-8606",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-8606",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 56,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-4267",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-4267",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 57,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-7479",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-7479",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 58,
+          "class": "late",
+          "expected": {
+            "order_id": "XZ-3403",
+            "issue": "late",
+            "route": "XGU",
+            "priority": "urgent"
+          },
+          "predicted": {
+            "issue": "late",
+            "order_id": "XZ-3403",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        }
+      ]
+    }
+  },
+  "smollm2-360m": {
+    "n": 60,
+    "policies": {
+      "current": {
+        "summary": {
+          "n": 60,
+          "accepted": 36,
+          "correct_accepted": 15,
+          "silent_wrong": 21,
+          "precision_pct": 41.7,
+          "coverage_pct": 60.0,
+          "refused": 24,
+          "correct_refused": 15,
+          "recoverable_refusals": 15,
+          "accepted_wrong_issue": 21
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "late": {
+            "n": 15,
+            "accepted": 14,
+            "correct": 0
+          },
+          "other": {
+            "n": 15,
+            "accepted": 7,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          }
+        }
+      },
+      "keyword": {
+        "summary": {
+          "n": 60,
+          "accepted": 15,
+          "correct_accepted": 15,
+          "silent_wrong": 0,
+          "precision_pct": 100.0,
+          "coverage_pct": 25.0,
+          "refused": 45,
+          "correct_refused": 15,
+          "recoverable_refusals": 15,
+          "accepted_wrong_issue": 0
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "late": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "other": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          }
+        }
+      },
+      "keyword_norm": {
+        "summary": {
+          "n": 60,
+          "accepted": 30,
+          "correct_accepted": 30,
+          "silent_wrong": 0,
+          "precision_pct": 100.0,
+          "coverage_pct": 50.0,
+          "refused": 30,
+          "correct_refused": 0,
+          "recoverable_refusals": 0,
+          "accepted_wrong_issue": 0
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          },
+          "late": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "other": {
+            "n": 15,
+            "accepted": 0,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          }
+        }
+      },
+      "norm_only": {
+        "summary": {
+          "n": 60,
+          "accepted": 60,
+          "correct_accepted": 30,
+          "silent_wrong": 30,
+          "precision_pct": 50.0,
+          "coverage_pct": 100.0,
+          "refused": 0,
+          "correct_refused": 0,
+          "recoverable_refusals": 0,
+          "accepted_wrong_issue": 30
+        },
+        "by_class": {
+          "wrong_item": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          },
+          "late": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 0
+          },
+          "other": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 0
+          },
+          "damaged": {
+            "n": 15,
+            "accepted": 15,
+            "correct": 15
+          }
+        }
+      }
+    },
+    "keyword_norm_cases": {
+      "wrong_accepted": [],
+      "recovered": [
+        {
+          "id": 0,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-6528",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-6528",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 5,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-9338",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-9338",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 8,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-9569",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-9569",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 12,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-1832",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-1832",
+            "priority": "urgent",
+            "route": "CBZ"
+          }
+        },
+        {
+          "id": 15,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-2393",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-2393",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 18,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-8415",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-8415",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 20,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-1228",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-1228",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 22,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-5707",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-5707",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 25,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-1436",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-1436",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 34,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-1121",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-1121",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 46,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-6980",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-6980",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 48,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-4256",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-4256",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 50,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-2825",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-2825",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 53,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-8606",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-8606",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        },
+        {
+          "id": 57,
+          "class": "wrong_item",
+          "expected": {
+            "order_id": "XZ-7479",
+            "issue": "wrong_item",
+            "route": "X5R",
+            "priority": "normal"
+          },
+          "predicted": {
+            "issue": "wrong_item",
+            "order_id": "XZ-7479",
+            "priority": "urgent",
+            "route": "X5R"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,734 @@
+{
+  "scenario_id": "fresh-20261216T055821Z-af39",
+  "generated_at": "2026-12-16T05:58:21.348117+00:00",
+  "seed": 5220056826903244601,
+  "novelty_note": "Generated fresh at run time (random company, products, order IDs, route codes, emails); never published before this session.",
+  "company": "Vrivdrial Retail Group",
+  "products": [
+    "Treamdoas Charger",
+    "Maevkav Tool Kit",
+    "Lamneant Tool Kit",
+    "Geanork Throw Blanket",
+    "Kriatriol Kettle",
+    "Priarboun Water Bottle",
+    "Presvroal Backpack",
+    "Buskrov Headset"
+  ],
+  "route_codes": [
+    "U96",
+    "HRA",
+    "K6R",
+    "W53"
+  ],
+  "route_by_issue": {
+    "damaged": "U96",
+    "wrong_item": "HRA",
+    "late": "K6R",
+    "other": "W53"
+  },
+  "order_prefix": "PY",
+  "instruction": "Triage one customer email for Vrivdrial Retail Group. Return a JSON record with four fields: order_id, issue, route, priority. Extract order_id exactly as the order reference written in the email (format like PY-5835). Classify issue into exactly one of: damaged (item arrived broken, cracked, dented, leaking or crushed), wrong_item (received the wrong item, model, color, size or quantity), late (shipment missed its promised delivery date or has not arrived), other (any other request such as an address change, cancellation or general question). Set route using this table: issue damaged means route U96; wrong_item means HRA; late means K6R; other means W53. Set priority to urgent when issue is damaged or late; otherwise set priority to normal.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "issue": {
+        "type": "string",
+        "enum": [
+          "damaged",
+          "wrong_item",
+          "late",
+          "other"
+        ]
+      },
+      "route": {
+        "type": "string",
+        "enum": [
+          "U96",
+          "HRA",
+          "K6R",
+          "W53"
+        ]
+      },
+      "priority": {
+        "type": "string",
+        "enum": [
+          "urgent",
+          "normal"
+        ]
+      }
+    },
+    "required": [
+      "order_id",
+      "issue",
+      "route",
+      "priority"
+    ],
+    "additionalProperties": false
+  },
+  "examples": [
+    {
+      "id": 0,
+      "email": "Hi support team, My order number is PY-5835. The Presvroal Backpack is leaking and clearly damaged. I have the receipt if you need it. Regards, Theo",
+      "expected": {
+        "order_id": "PY-5835",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 1,
+      "email": "Hello support, I am writing about order PY-6189. It has been two weeks and the Buskrov Headset still has not arrived. I would appreciate a quick reply. Lena",
+      "expected": {
+        "order_id": "PY-6189",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 2,
+      "email": "Hi support team, This is about order PY-1865. The Kriatriol Kettle missed the promised delivery date. I paid with my credit card. Hugo",
+      "expected": {
+        "order_id": "PY-1865",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 3,
+      "email": "Hi there, I am writing about order PY-6738. It has been two weeks and the Priarboun Water Bottle still has not arrived. I would appreciate a quick reply. Thank you, Ravi",
+      "expected": {
+        "order_id": "PY-6738",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 4,
+      "email": "Dear customer service, My order number is PY-5488. The box was crushed and the Lamneant Tool Kit inside is shattered. I have the receipt if you need it. Best regards, Diego",
+      "expected": {
+        "order_id": "PY-5488",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 5,
+      "email": "Hey team, I placed order PY-6260 last week. I got Priarboun Water Bottle instead of the Treamdoas Charger I ordered. I would appreciate a quick reply. Best regards, Jonas",
+      "expected": {
+        "order_id": "PY-6260",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 6,
+      "email": "Hello, I placed order PY-4928 last week. Only one Kriatriol Kettle arrived but I ordered three. I would appreciate a quick reply. Thanks, Ines",
+      "expected": {
+        "order_id": "PY-4928",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 7,
+      "email": "Dear customer service, Order reference: PY-8851. I got Treamdoas Charger instead of the Buskrov Headset I ordered. Please let me know what to do next. Thank you, Nora",
+      "expected": {
+        "order_id": "PY-8851",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 8,
+      "email": "Hi support team, I am writing about order PY-6302. The package contained the wrong size Presvroal Backpack. I would appreciate a quick reply. Thank you, Talia",
+      "expected": {
+        "order_id": "PY-6302",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 9,
+      "email": "Hello support, I am writing about order PY-6228. My Maevkav Tool Kit has not arrived and the tracking has not updated. Ravi",
+      "expected": {
+        "order_id": "PY-6228",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 10,
+      "email": "Hey team, I am writing about order PY-8881. The box was crushed and the Maevkav Tool Kit inside is shattered. Please let me know what to do next. Regards, Kofi",
+      "expected": {
+        "order_id": "PY-8881",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 11,
+      "email": "Hi there, My order number is PY-1107. Can you send me a gift receipt for the Presvroal Backpack? Regards, Diego",
+      "expected": {
+        "order_id": "PY-1107",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 12,
+      "email": "Hi there, This is about order PY-1491. I received the wrong color of the Kriatriol Kettle. Please let me know what to do next. Thanks, Maya",
+      "expected": {
+        "order_id": "PY-1491",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 13,
+      "email": "Hey team, I placed order PY-5248 last week. The package contained the wrong size Kriatriol Kettle. I would appreciate a quick reply. Thank you, Diego",
+      "expected": {
+        "order_id": "PY-5248",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 14,
+      "email": "Good morning, I am writing about order PY-3701. The Geanork Throw Blanket arrived with a cracked casing. Thanks, Nora",
+      "expected": {
+        "order_id": "PY-3701",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 15,
+      "email": "Hello, My order number is PY-8720. The Buskrov Headset was supposed to arrive on November 10 but it is still missing. I have the receipt if you need it. Mei",
+      "expected": {
+        "order_id": "PY-8720",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 16,
+      "email": "Hey team, I am writing about order PY-4420. The Geanork Throw Blanket is leaking and clearly damaged. Please let me know what to do next. Talia",
+      "expected": {
+        "order_id": "PY-4420",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 17,
+      "email": "Hello, This is about order PY-8558. The Lamneant Tool Kit missed the promised delivery date. Please let me know what to do next. Amina",
+      "expected": {
+        "order_id": "PY-8558",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 18,
+      "email": "Hey team, I placed order PY-5052 last week. Only one Geanork Throw Blanket arrived but I ordered three. I have the receipt if you need it. Kofi",
+      "expected": {
+        "order_id": "PY-5052",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 19,
+      "email": "Hi there, I placed order PY-9925 last week. Can you send me a gift receipt for the Buskrov Headset? Let me know if you need more details. Thanks, Yuki",
+      "expected": {
+        "order_id": "PY-9925",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 20,
+      "email": "Hi support team, I am writing about order PY-1944. It has been two weeks and the Treamdoas Charger still has not arrived. I have the receipt if you need it. Best regards, Felix",
+      "expected": {
+        "order_id": "PY-1944",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 21,
+      "email": "Hello, I placed order PY-9992 last week. Can you send me a gift receipt for the Geanork Throw Blanket? Please let me know what to do next. Thank you, Omar",
+      "expected": {
+        "order_id": "PY-9992",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 22,
+      "email": "Hello support, My order number is PY-4592. Please cancel the Buskrov Headset before it ships. Thanks, Sara",
+      "expected": {
+        "order_id": "PY-4592",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 23,
+      "email": "Hi there, This is about order PY-6664. You sent the wrong model of the Presvroal Backpack. Best regards, Talia",
+      "expected": {
+        "order_id": "PY-6664",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 24,
+      "email": "Good morning, I am writing about order PY-1346. The Presvroal Backpack arrived damaged, the frame is snapped. Thank you, Hugo",
+      "expected": {
+        "order_id": "PY-1346",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 25,
+      "email": "Good morning, I am writing about order PY-3096. The Priarboun Water Bottle arrived with a cracked casing. I have the receipt if you need it. Eli",
+      "expected": {
+        "order_id": "PY-3096",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 26,
+      "email": "Hi support team, My order number is PY-5467. The Kriatriol Kettle arrived damaged, the frame is snapped. Let me know if you need more details. Best regards, Maya",
+      "expected": {
+        "order_id": "PY-5467",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 27,
+      "email": "Hello, I am writing about order PY-7750. Please update my billing address, the Buskrov Headset order itself is fine. Let me know if you need more details. Best regards, Eli",
+      "expected": {
+        "order_id": "PY-7750",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 28,
+      "email": "Hello support, I placed order PY-3722 last week. I have a question about the warranty for the Treamdoas Charger. Please let me know what to do next. Regards, Theo",
+      "expected": {
+        "order_id": "PY-3722",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 29,
+      "email": "Hello support, I am writing about order PY-1429. My Treamdoas Charger showed up broken and dented. Thank you, Felix",
+      "expected": {
+        "order_id": "PY-1429",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 30,
+      "email": "Hello support, This is about order PY-4784. The package contained the wrong size Kriatriol Kettle. I paid with my credit card. Best regards, Amina",
+      "expected": {
+        "order_id": "PY-4784",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 31,
+      "email": "Hello support, My order number is PY-1124. My Geanork Throw Blanket has not arrived and the tracking has not updated. Let me know if you need more details. Best regards, Nora",
+      "expected": {
+        "order_id": "PY-1124",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 32,
+      "email": "Dear customer service, This is about order PY-7325. The Geanork Throw Blanket missed the promised delivery date. Please let me know what to do next. Best regards, Theo",
+      "expected": {
+        "order_id": "PY-7325",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 33,
+      "email": "Hello, I placed order PY-1125 last week. I got Buskrov Headset instead of the Presvroal Backpack I ordered. Regards, Ravi",
+      "expected": {
+        "order_id": "PY-1125",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 34,
+      "email": "Good morning, My order number is PY-9702. Only one Maevkav Tool Kit arrived but I ordered three. I have the receipt if you need it. Best regards, Ines",
+      "expected": {
+        "order_id": "PY-9702",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 35,
+      "email": "Hi support team, My order number is PY-4830. The Treamdoas Charger is leaking and clearly damaged. I paid with my credit card. Regards, Luca",
+      "expected": {
+        "order_id": "PY-4830",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 36,
+      "email": "Hi support team, My order number is PY-5824. The Geanork Throw Blanket arrived damaged, the frame is snapped. I would appreciate a quick reply. Amina",
+      "expected": {
+        "order_id": "PY-5824",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 37,
+      "email": "Dear customer service, This is about order PY-9863. The Buskrov Headset was supposed to arrive on October 16 but it is still missing. I would appreciate a quick reply. Best regards, Felix",
+      "expected": {
+        "order_id": "PY-9863",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 38,
+      "email": "Hello support, I placed order PY-7373 last week. The Buskrov Headset was supposed to arrive on October 6 but it is still missing. Regards, Eli",
+      "expected": {
+        "order_id": "PY-7373",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 39,
+      "email": "Hey team, This is about order PY-7286. Only one Treamdoas Charger arrived but I ordered three. Nora",
+      "expected": {
+        "order_id": "PY-7286",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 40,
+      "email": "Hello, This is about order PY-1663. How do I change the shipping address for the Treamdoas Charger? I paid with my credit card. Regards, Eli",
+      "expected": {
+        "order_id": "PY-1663",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 41,
+      "email": "Hi support team, I am writing about order PY-2562. Please cancel the Maevkav Tool Kit before it ships. Please let me know what to do next. Regards, Eli",
+      "expected": {
+        "order_id": "PY-2562",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 42,
+      "email": "Dear customer service, I am writing about order PY-9543. The Treamdoas Charger arrived damaged, the frame is snapped. Thanks, Theo",
+      "expected": {
+        "order_id": "PY-9543",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 43,
+      "email": "Dear customer service, My order number is PY-6439. The Lamneant Tool Kit missed the promised delivery date. I would appreciate a quick reply. Best regards, Felix",
+      "expected": {
+        "order_id": "PY-6439",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 44,
+      "email": "Hello, I placed order PY-9922 last week. You sent the wrong model of the Geanork Throw Blanket. Regards, Ines",
+      "expected": {
+        "order_id": "PY-9922",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 45,
+      "email": "Dear customer service, I am writing about order PY-8500. Can you send me a gift receipt for the Lamneant Tool Kit? Regards, Eli",
+      "expected": {
+        "order_id": "PY-8500",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 46,
+      "email": "Hello, I placed order PY-8753 last week. The Kriatriol Kettle missed the promised delivery date. Omar",
+      "expected": {
+        "order_id": "PY-8753",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 47,
+      "email": "Dear customer service, Order reference: PY-3393. I have a question about the warranty for the Presvroal Backpack. Let me know if you need more details. Best regards, Theo",
+      "expected": {
+        "order_id": "PY-3393",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 48,
+      "email": "Hello, I placed order PY-9937 last week. Can you send me a gift receipt for the Buskrov Headset? I have the receipt if you need it. Amina",
+      "expected": {
+        "order_id": "PY-9937",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 49,
+      "email": "Hi there, Order reference: PY-6039. The Lamneant Tool Kit was supposed to arrive on December 3 but it is still missing. I paid with my credit card. Best regards, Nora",
+      "expected": {
+        "order_id": "PY-6039",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    },
+    {
+      "id": 50,
+      "email": "Hi there, This is about order PY-7069. The Priarboun Water Bottle arrived damaged, the frame is snapped. Thanks, Ravi",
+      "expected": {
+        "order_id": "PY-7069",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 51,
+      "email": "Hey team, This is about order PY-5209. How do I change the shipping address for the Kriatriol Kettle? Thank you, Omar",
+      "expected": {
+        "order_id": "PY-5209",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 52,
+      "email": "Good morning, My order number is PY-6630. The Treamdoas Charger arrived with a cracked casing. Regards, Felix",
+      "expected": {
+        "order_id": "PY-6630",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 53,
+      "email": "Dear customer service, I am writing about order PY-5180. Can you send me a gift receipt for the Buskrov Headset? Thank you, Priya",
+      "expected": {
+        "order_id": "PY-5180",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 54,
+      "email": "Hi there, Order reference: PY-4780. The Buskrov Headset is leaking and clearly damaged. I would appreciate a quick reply. Thank you, Theo",
+      "expected": {
+        "order_id": "PY-4780",
+        "issue": "damaged",
+        "route": "U96",
+        "priority": "urgent"
+      },
+      "issue_class": "damaged"
+    },
+    {
+      "id": 55,
+      "email": "Hello support, I am writing about order PY-5491. The package contained the wrong size Kriatriol Kettle. Please let me know what to do next. Thank you, Priya",
+      "expected": {
+        "order_id": "PY-5491",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 56,
+      "email": "Hi support team, I placed order PY-5286 last week. You sent the wrong model of the Lamneant Tool Kit. I have the receipt if you need it. Regards, Nora",
+      "expected": {
+        "order_id": "PY-5286",
+        "issue": "wrong_item",
+        "route": "HRA",
+        "priority": "normal"
+      },
+      "issue_class": "wrong_item"
+    },
+    {
+      "id": 57,
+      "email": "Dear customer service, Order reference: PY-2559. Can you send me a gift receipt for the Priarboun Water Bottle? Thank you, Nora",
+      "expected": {
+        "order_id": "PY-2559",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 58,
+      "email": "Dear customer service, My order number is PY-9297. Please update my billing address, the Lamneant Tool Kit order itself is fine. I have the receipt if you need it. Best regards, Talia",
+      "expected": {
+        "order_id": "PY-9297",
+        "issue": "other",
+        "route": "W53",
+        "priority": "normal"
+      },
+      "issue_class": "other"
+    },
+    {
+      "id": 59,
+      "email": "Hello support, My order number is PY-4210. My Kriatriol Kettle has not arrived and the tracking has not updated. I paid with my credit card. Best regards, Theo",
+      "expected": {
+        "order_id": "PY-4210",
+        "issue": "late",
+        "route": "K6R",
+        "priority": "urgent"
+      },
+      "issue_class": "late"
+    }
+  ]
+}

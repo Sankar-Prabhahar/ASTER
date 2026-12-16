@@ -327,6 +327,7 @@ workflow file_ticket(email: Text) -> Json {
     return created
 }
 "#;
+    let _env_lock = AUDIT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("ASTER_APPROVE_ACT", "1");
     let dir = std::env::temp_dir().join(format!("aster-ckpt-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1052,6 +1053,104 @@ fn spawn_http(responses: Vec<(u16, String)>) -> (u16, std::thread::JoinHandle<()
     (port, handle)
 }
 
+/// HTTP stub that counts requests and records each JSON request body. It keeps
+/// running until `finish` flips the stop flag, so a test can prove that zero
+/// requests were made without depending on a blocking accept/join.
+struct CountingHttp {
+    port: u16,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: std::thread::JoinHandle<usize>,
+    bodies: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+}
+
+fn spawn_counting_http(delay_ms: u64, response: serde_json::Value) -> CountingHttp {
+    spawn_counting_http_raw(delay_ms, response.to_string())
+}
+
+fn spawn_counting_http_raw(delay_ms: u64, body: String) -> CountingHttp {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bodies2 = bodies.clone();
+    let handle = std::thread::spawn(move || {
+        use std::sync::atomic::Ordering;
+        let mut count = 0usize;
+        while !stop2.load(Ordering::SeqCst) {
+            let (mut stream, _) = match listener.accept() {
+                Ok(pair) => pair,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                Err(_) => break,
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .ok();
+            let mut buf: Vec<u8> = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                match stream.read(&mut tmp) {
+                    Ok(0) => break,
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                    Err(_) => break,
+                }
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                    let cl = head
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= pos + 4 + cl {
+                        break;
+                    }
+                }
+            }
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let payload = String::from_utf8_lossy(&buf[pos + 4..]).to_string();
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&payload) {
+                    bodies2.lock().unwrap().push(v);
+                }
+            }
+            if delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            count += 1;
+        }
+        count
+    });
+    CountingHttp {
+        port,
+        stop,
+        handle,
+        bodies,
+    }
+}
+
+impl CountingHttp {
+    fn finish(self) -> (usize, Vec<serde_json::Value>) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let n = self.handle.join().unwrap();
+        let bodies = self.bodies.lock().unwrap().clone();
+        (n, bodies)
+    }
+}
+
 #[test]
 fn audit_tool_only_workflow_uses_zero_model_calls_budget() {
     let src = r#"
@@ -1153,17 +1252,21 @@ workflow w(x: Text) -> T {{
         "usage": {"prompt_tokens": 10, "completion_tokens": 3}
     })
     .to_string();
-    let make_responses = || {
-        vec![
+    let make_responses = |n: usize| {
+        let mut v = vec![
             (500u16, "grammar failed".to_string()),
             (500u16, "grammar failed".to_string()),
             (500u16, "json_object failed".to_string()),
             (200u16, ok_body.clone()),
-        ]
+        ];
+        v.truncate(n);
+        v
     };
 
-    // Chain consumes 4 HTTP attempts: budget 3 must fail, budget 4 must succeed and report 4.
-    let (port, handle) = spawn_http(make_responses());
+    // Budgets are reserved before each HTTP attempt: budget 3 can send exactly
+    // 3 requests and must stop before the 4th (the server sees no 4th request).
+    // Budget 4 lets the whole chain run and must report all 4 attempts.
+    let (port, handle) = spawn_http(make_responses(3));
     {
         let _env = RealEnvGuard::new(port);
         let p = audit_parse(&src(3)).unwrap();
@@ -1174,12 +1277,13 @@ workflow w(x: Text) -> T {{
             &serde_json::json!({"x": "hello"}),
             &audit_cfg(false),
         )
-        .expect_err("4 HTTP attempts must exceed max_model_calls=3");
+        .expect_err("reserving a 4th HTTP attempt must exceed max_model_calls=3");
         assert!(err.contains("max_model_calls=3"), "{}", err);
+        assert!(err.contains("used 3"), "{}", err);
     }
     handle.join().unwrap();
 
-    let (port2, handle2) = spawn_http(make_responses());
+    let (port2, handle2) = spawn_http(make_responses(4));
     {
         let _env = RealEnvGuard::new(port2);
         let p = audit_parse(&src(4)).unwrap();
@@ -1587,4 +1691,685 @@ fn audit_daemon_rejects_oversized_request_body() {
     let _ = child.wait();
     assert!(resp.contains("413"), "expected 413 response, got: {}", resp);
     assert!(resp.contains("too large"), "{}", resp);
+}
+
+#[test]
+fn audit_input_budget_rejects_before_http_attempt() {
+    let server = spawn_counting_http(
+        0,
+        serde_json::json!({
+            "choices": [{"message": {"content": "{\"a\":\"ok\"}"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3}
+        }),
+    );
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_input_tokens: 8 }
+    let t = infer local { input: x instruction: "Return a." output: T temperature: 0.0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(src).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let err = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello world, this prompt is longer than eight tokens"}),
+            &audit_cfg(false),
+        )
+        .expect_err("prompt estimate must be rejected before sending");
+        assert!(err.contains("max_input_tokens=8"), "{}", err);
+    }
+    let (n, _) = server.finish();
+    assert_eq!(
+        n, 0,
+        "no HTTP request may be sent when the prompt estimate cannot be reserved"
+    );
+}
+
+#[test]
+fn audit_parallel_nodes_cannot_overspend_call_budget() {
+    let server = spawn_counting_http(
+        150,
+        serde_json::json!({
+            "choices": [{"message": {"content": "{\"a\":\"ok\"}"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3}
+        }),
+    );
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_model_calls: 1 max_concurrency: 2 timeout: 20s }
+    let t1 = infer local { input: x instruction: "Return a." output: T temperature: 0.0 max_output_tokens: 8 }
+    let t2 = infer local { input: x instruction: "Return a too." output: T temperature: 0.0 max_output_tokens: 8 }
+    verify t1 { assert length(t1.a) > 0 }
+    verify t2 { assert length(t2.a) > 0 }
+    return t1
+}
+"#;
+    {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(src).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let err = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "node one"}),
+            &audit_cfg(false),
+        )
+        .expect_err("two parallel calls cannot fit max_model_calls=1");
+        assert!(err.contains("max_model_calls=1"), "{}", err);
+    }
+    let (n, _) = server.finish();
+    assert_eq!(
+        n, 1,
+        "exactly one request may be sent; the parallel sibling must be cancelled before sending"
+    );
+}
+
+#[test]
+fn audit_output_cap_is_sent_to_provider() {
+    let server = spawn_counting_http(
+        0,
+        serde_json::json!({
+            "choices": [{"message": {"content": "{\"a\":\"ok\"}"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3}
+        }),
+    );
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_output_tokens: 7 }
+    let t = infer local { input: x instruction: "Return a." output: T temperature: 0.0 max_output_tokens: 100 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(src).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+        .expect("output stays within max_output_tokens=7");
+    }
+    let (n, bodies) = server.finish();
+    assert_eq!(n, 1);
+    assert_eq!(
+        bodies[0].get("max_tokens").and_then(|v| v.as_i64()),
+        Some(7),
+        "provider-side max_tokens must be capped by the workflow budget: {:?}",
+        bodies[0]
+    );
+}
+
+#[test]
+fn audit_actual_prompt_tokens_over_budget_fail_after_call() {
+    let server = spawn_counting_http(
+        0,
+        serde_json::json!({
+            "choices": [{"message": {"content": "{\"a\":\"ok\"}"}}],
+            "usage": {"prompt_tokens": 500, "completion_tokens": 1}
+        }),
+    );
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_input_tokens: 200 }
+    let t = infer local { input: x instruction: "Return a." output: T temperature: 0.0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(src).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let err = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+        .expect_err("provider-reported prompt usage over the budget must fail");
+        assert!(err.contains("max_input_tokens=200 exceeded"), "{}", err);
+        assert!(err.contains("used 500"), "{}", err);
+    }
+    let (n, _) = server.finish();
+    assert_eq!(n, 1, "the request is sent, then actual usage is reconciled");
+}
+
+#[test]
+fn audit_hostile_usage_cannot_wrap_or_refund_tokens() {
+    let huge = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_input_tokens: 200 max_output_tokens: 50 }
+    let t = infer local { input: x instruction: "Return a." output: T temperature: 0.0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let server = spawn_counting_http(
+        0,
+        serde_json::json!({
+            "choices": [{"message": {"content": "{\"a\":\"ok\"}"}}],
+            "usage": {"prompt_tokens": i64::MAX, "completion_tokens": 1}
+        }),
+    );
+    {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(huge).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let err = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+        .expect_err("absurd prompt usage must fail the budget, not wrap it");
+        assert!(err.contains("max_input_tokens=200 exceeded"), "{}", err);
+    }
+    let (n, _) = server.finish();
+    assert_eq!(n, 1);
+
+    let negative = server_workflow_with_budget(100, 10);
+    let server = spawn_counting_http(
+        0,
+        serde_json::json!({
+            "choices": [{"message": {"content": "{\"a\":\"ok\"}"}}],
+            "usage": {"prompt_tokens": -5, "completion_tokens": -5}
+        }),
+    );
+    {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(&negative).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let out = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+        .expect("negative usage is clamped, not refunded");
+        assert_eq!(out.prompt_tokens, Some(0));
+        assert_eq!(out.completion_tokens, Some(0));
+    }
+    let (n, _) = server.finish();
+    assert_eq!(n, 1);
+}
+
+fn server_workflow_with_budget(max_in: i64, max_out: i64) -> String {
+    format!(
+        r#"
+provider local = openai_compatible {{ endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }}
+schema T {{ a: Text }}
+workflow w(x: Text) -> T {{
+    budget {{ max_input_tokens: {} max_output_tokens: {} }}
+    let t = infer local {{ input: x instruction: "Return a." output: T temperature: 0.0 }}
+    verify t {{ assert length(t.a) > 0 }}
+    return t
+}}
+"#,
+        max_in, max_out
+    )
+}
+
+#[test]
+fn security_parser_and_checker_survive_mutated_sources() {
+    let bases = [
+        TICKET,
+        r#"workflow w(x: Int) -> Int {
+    let y = compute x + 1
+    return y
+}"#,
+        r#"provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+enum E { a b }
+schema S { e: E n: Int[0, 10] }
+workflow w(x: Text) -> S {
+    let s = infer p { input: x instruction: "Return." output: S temperature: 0.0 }
+    verify s { assert s.n >= 0 }
+    return s
+}"#,
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        state
+    };
+    let alphabet = b"{}()[]<>=:,.!&|+-*/\"' abcdef0123456789\n\t";
+    let mut parsed = 0usize;
+    for i in 0..300 {
+        let base = bases[i % bases.len()];
+        let mut s: Vec<char> = base.chars().collect();
+        for _ in 0..(1 + next() % 4) {
+            if s.is_empty() {
+                break;
+            }
+            let pos = (next() as usize) % s.len();
+            match next() % 4 {
+                0 => {
+                    s.remove(pos);
+                }
+                1 => {
+                    s.insert(pos, alphabet[(next() as usize) % alphabet.len()] as char);
+                }
+                2 => {
+                    s[pos] = alphabet[(next() as usize) % alphabet.len()] as char;
+                }
+                _ => {
+                    let end = (pos + 1 + (next() as usize % 20)).min(s.len());
+                    let seg: Vec<char> = s[pos..end].to_vec();
+                    s.splice(pos..pos, seg);
+                }
+            }
+        }
+        let mutated: String = s.into_iter().collect();
+        let outcome = std::panic::catch_unwind(|| {
+            if let Ok(p) = parse(&mutated) {
+                let _ = check_program(&p);
+            }
+        });
+        assert!(
+            outcome.is_ok(),
+            "parser/checker panicked on mutation {}: {:?}",
+            i,
+            mutated
+        );
+        if parse(&mutated).is_ok() {
+            parsed += 1;
+        }
+    }
+    assert!(
+        parsed > 0,
+        "no mutation parsed; the property test never reached the checker"
+    );
+}
+
+#[test]
+fn security_malformed_provider_responses_fail_cleanly() {
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_model_calls: 4 timeout: 10s }
+    let t = infer local { input: x instruction: "Return a." output: T temperature: 0.0 max_output_tokens: 32 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let huge = format!(
+        r#"{{"choices":[{{"message":{{"content":"{}"}}}}]}}"#,
+        "x".repeat(100_000)
+    );
+    let cases: Vec<(&str, String)> = vec![
+        ("not-json", "not json at all".to_string()),
+        ("html", "<html>gateway error</html>".to_string()),
+        ("empty-object", "{}".to_string()),
+        ("empty-choices", r#"{"choices":[]}"#.to_string()),
+        ("missing-message", r#"{"choices":[{}]}"#.to_string()),
+        (
+            "non-json-content",
+            r#"{"choices":[{"message":{"content":"definitely not json"}}]}"#.to_string(),
+        ),
+        (
+            "null-content",
+            r#"{"choices":[{"message":{"content":null}}]}"#.to_string(),
+        ),
+        ("choices-not-array", r#"{"choices":{}}"#.to_string()),
+        ("huge-content", huge),
+    ];
+    for (name, body) in cases {
+        let server = spawn_counting_http_raw(0, body);
+        let outcome = {
+            let _env = RealEnvGuard::new(server.port);
+            let p = audit_parse(src).unwrap();
+            let g = audit_lower(&p, p.workflow(None).unwrap());
+            audit_execute(
+                &p,
+                &g,
+                &serde_json::json!({"x": "hello"}),
+                &audit_cfg(false),
+            )
+        };
+        let (requests, _) = server.finish();
+        let err = outcome.expect_err(&format!("malformed response '{}' must fail", name));
+        assert!(!err.is_empty(), "case '{}' produced an empty error", name);
+        assert!(requests >= 1, "case '{}' made no HTTP request", name);
+        assert!(
+            !err.contains("panicked"),
+            "case '{}' surfaced a panic: {}",
+            name,
+            err
+        );
+    }
+
+    // Documented leniency: a wrong-typed usage field is treated as missing
+    // usage (the prompt estimate stays charged); the valid content succeeds.
+    let server = spawn_counting_http_raw(
+        0,
+        r#"{"choices":[{"message":{"content":"{\"a\":\"ok\"}"}}],"usage":{"prompt_tokens":"lots"}}"#
+            .to_string(),
+    );
+    let outcome = {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(src).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+    };
+    let (requests, _) = server.finish();
+    let out = outcome.expect("wrong-typed usage metadata must be tolerated");
+    assert_eq!(out.value.field("a").unwrap().as_text(), "ok");
+    assert_eq!(requests, 1);
+    assert_eq!(
+        out.prompt_tokens, None,
+        "unparseable usage must report None, not a fabricated number"
+    );
+}
+
+#[test]
+fn security_tool_registry_rejects_unregistered_and_unapproved_actions() {
+    let unknown = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+workflow w(x: Text) -> Json {
+    let a = act unknown_tool { input: x }
+    return a
+}
+"#;
+    let p = audit_parse(unknown).unwrap();
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let err = audit_execute(&p, &g, &serde_json::json!({"x": "hi"}), &audit_cfg(true))
+        .expect_err("unregistered tools must be refused");
+    assert!(err.contains("not a registered tool"), "{}", err);
+    assert!(err.contains("Shell execution is disabled"), "{}", err);
+
+    let approval = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+workflow w(x: Text) -> Json {
+    let a = act echo { input: x approval: required }
+    return a
+}
+"#;
+    let p = audit_parse(approval).unwrap();
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let _env_lock = AUDIT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::remove_var("ASTER_APPROVE_ACT");
+    let err = audit_execute(&p, &g, &serde_json::json!({"x": "hi"}), &audit_cfg(true))
+        .expect_err("approval: required must fail closed without ASTER_APPROVE_ACT=1");
+    assert!(err.contains("requires human approval"), "{}", err);
+
+    std::env::set_var("ASTER_APPROVE_ACT", "1");
+    let out = audit_execute(&p, &g, &serde_json::json!({"x": "hi"}), &audit_cfg(true))
+        .expect("approved echo must run");
+    std::env::remove_var("ASTER_APPROVE_ACT");
+    assert_eq!(out.value.field("echo").unwrap().as_text(), "hi");
+}
+
+#[test]
+fn security_checkpoint_rejects_truncated_and_tampered_files() {
+    let dir = audit_tmp("ckpt-tamper");
+    let src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let t = infer p { input: x instruction: "A" output: T temperature: 0.0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let input = serde_json::json!({"x": "hello"});
+    let write_cfg = AuditCfg {
+        checkpoint_dir: Some(dir.clone()),
+        ..audit_cfg(true)
+    };
+    let out = audit_execute(&p, &g, &input, &write_cfg).unwrap();
+    let ckpt = out.checkpoint_path.expect("checkpoint path");
+    let original = std::fs::read_to_string(&ckpt).unwrap();
+    let resume = |path: &std::path::Path| {
+        let cfg = AuditCfg {
+            resume_from: Some(path.to_path_buf()),
+            ..audit_cfg(true)
+        };
+        audit_execute(&p, &g, &input, &cfg)
+    };
+
+    std::fs::write(&ckpt, &original[..original.len() / 2]).unwrap();
+    let err = resume(&ckpt).expect_err("truncated checkpoint must be rejected");
+    assert!(err.contains("not valid JSON"), "{}", err);
+
+    let mut tampered: serde_json::Value = serde_json::from_str(&original).unwrap();
+    tampered["graph_hash"] = serde_json::json!("bogus");
+    std::fs::write(&ckpt, tampered.to_string()).unwrap();
+    let err = resume(&ckpt).expect_err("graph mismatch must be rejected");
+    assert!(err.contains("graph mismatch"), "{}", err);
+
+    let mut tampered: serde_json::Value = serde_json::from_str(&original).unwrap();
+    tampered["completed"] = serde_json::json!({"9999": "stale"});
+    std::fs::write(&ckpt, tampered.to_string()).unwrap();
+    let err = resume(&ckpt).expect_err("unknown completed node must be rejected");
+    assert!(err.contains("does not exist in graph"), "{}", err);
+
+    std::fs::write(&ckpt, &original).unwrap();
+    let resumed = resume(&ckpt).expect("restored checkpoint must resume");
+    assert_eq!(resumed.value.to_json(), out.value.to_json());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn security_concurrent_checkpoint_writes_remain_valid() {
+    let dir = audit_tmp("ckpt-concurrent");
+    let src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let t = infer p { input: x instruction: "A" output: T temperature: 0.0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let outputs: Vec<_> = std::thread::scope(|scope| {
+        let dir_ref = &dir;
+        let p_ref = &p;
+        let g_ref = &g;
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                scope.spawn(move || {
+                    let cfg = AuditCfg {
+                        checkpoint_dir: Some(dir_ref.to_path_buf()),
+                        ..audit_cfg(true)
+                    };
+                    audit_execute(
+                        p_ref,
+                        g_ref,
+                        &serde_json::json!({"x": format!("thread {}", i)}),
+                        &cfg,
+                    )
+                    .expect("concurrent mock run must succeed")
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut paths = std::collections::HashSet::new();
+    for out in &outputs {
+        let path = out.checkpoint_path.clone().expect("checkpoint path");
+        assert!(
+            paths.insert(path.clone()),
+            "checkpoint paths must be unique"
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["format"], serde_json::json!(2));
+        assert_eq!(value["workflow"], serde_json::json!("w"));
+        assert!(
+            value["completed"]
+                .as_object()
+                .is_some_and(|m| !m.is_empty()),
+            "checkpoint must contain completed nodes: {}",
+            value
+        );
+    }
+    assert_eq!(paths.len(), 8);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn security_short_soak_repeats_mock_runs() {
+    let src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let t = infer p { input: x instruction: "A" output: T temperature: 0.0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    for i in 0..100 {
+        let out = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": format!("soak {}", i)}),
+            &audit_cfg(true),
+        )
+        .unwrap_or_else(|e| panic!("soak iteration {} failed: {}", i, e));
+        assert_eq!(
+            out.model_calls, 1,
+            "the mock provider counts one call but makes no HTTP request"
+        );
+        assert!(
+            out.value.field("a").is_some(),
+            "soak iteration {} returned an invalid value",
+            i
+        );
+    }
+}
+
+#[test]
+fn security_daemon_requires_bearer_token_when_configured() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    fn request(port: u16, raw: &str) -> Option<String> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .ok()?;
+        stream.write_all(raw.as_bytes()).ok()?;
+        stream.flush().ok()?;
+        let mut resp = String::new();
+        let _ = stream.read_to_string(&mut resp);
+        Some(resp)
+    }
+
+    let bin = env!("CARGO_BIN_EXE_aster");
+    // The port can be taken between the probe and the daemon bind; retry a few
+    // times instead of failing the security suite on an unrelated race.
+    let mut attempts = 0;
+    let (mut child, port) = loop {
+        attempts += 1;
+        assert!(attempts <= 5, "daemon never became healthy on 5 attempts");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let child = Command::new(bin)
+            .args(["serve", "--port", &port.to_string(), "--mock"])
+            .env("ASTER_DAEMON_TOKEN", "s3cret-token")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let healthy = (0..100).any(|_| {
+            let ok = request(port, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+                .is_some_and(|h| h.contains("200"));
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            ok
+        });
+        if healthy {
+            break (child, port);
+        }
+        let mut child = child;
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+
+    let source = r#"provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+workflow w(x: Text) -> Json {
+    let a = act echo { input: x }
+    return a
+}"#;
+    let body = serde_json::json!({"source": source, "input": {"x": "hi"}}).to_string();
+    let run = |auth: Option<&str>| {
+        let auth_line = auth
+            .map(|t| format!("Authorization: Bearer {}\r\n", t))
+            .unwrap_or_default();
+        request(
+            port,
+            &format!(
+                "POST /run HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\n\r\n{}",
+                auth_line,
+                body.len(),
+                body
+            ),
+        )
+        .unwrap_or_default()
+    };
+    let missing = run(None);
+    let wrong = run(Some("wrong-token"));
+    let correct = run(Some("s3cret-token"));
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(missing.contains("401"), "missing token: {}", missing);
+    assert!(missing.contains("unauthorized"), "{}", missing);
+    assert!(wrong.contains("401"), "wrong token: {}", wrong);
+    assert!(correct.contains("200"), "correct token: {}", correct);
+    assert!(correct.contains("\"ok\":true"), "{}", correct);
+    assert!(
+        !missing.contains("panic") && !wrong.contains("panic"),
+        "an unauthenticated request must not reach execution"
+    );
+
+    // An empty token is a startup error, never a silent downgrade to open mode.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let status = Command::new(bin)
+        .args(["serve", "--port", &port.to_string(), "--mock"])
+        .env("ASTER_DAEMON_TOKEN", "")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(
+        !status.success(),
+        "empty ASTER_DAEMON_TOKEN must fail closed"
+    );
 }

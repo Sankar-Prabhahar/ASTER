@@ -15,8 +15,16 @@ an unenforced `max_input_tokens`, silently ignored `min_confidence`, unsafe arit
 and documentation that overstated several guarantees. All of the above are fixed and
 covered by regression tests. The remaining large caveat is unchanged: on the fresh
 unseen 60-task benchmark, ASTER did not beat raw grammar-constrained inference on
-accuracy; its verified mode trades coverage for precision. ASTER is a runtime with
-useful safety and determinism features, not a model-accuracy improvement.
+accuracy; its verified mode trades coverage for precision. A follow-up (section 7) moved
+budget enforcement to pre-call reservation and tested a stronger lexical verifier: it
+removed the measured false accepts on a fresh scenario by refusing them, without changing
+the model's underlying accuracy, and it is not yet evidence of generalization to unseen
+phrasing. A third follow-up (7.3) ran the four-arm JIT comparison on dataset600 under a
+pre-set 5-point margin: JIT+verify passed the margin with 15.1% deterministic coverage
+and 0/23 false-deterministic on test, but collection cost makes it net-negative below
+≈2,000 requests and the split is template-mixed. A fourth (7.4) added daemon token
+auth and deterministic security regression tests. ASTER is a runtime with useful safety
+and determinism features, not a model-accuracy improvement.
 
 ---
 
@@ -29,7 +37,7 @@ was built separately; both binaries were exercised with identical inputs.
 |---|---|---|
 | `cargo fmt --check` | pass | pass |
 | `cargo clippy --all-targets -- -D warnings` | pass | pass |
-| `cargo test --release` | 20 integration tests, 0 unit | 30 integration + 2 unit = 32, all pass |
+| `cargo test --release` | 20 integration tests, 0 unit | 42 integration + 3 unit = 45, all pass |
 | Release build | pass | pass |
 
 The fresh real-model benchmark committed at `ff5a00c` was **not** rerun for this audit:
@@ -99,12 +107,15 @@ instead of only the chunk loop.
 `audit_model_call_budget_counts_escalation`,
 `audit_provider_fallback_chain_counts_each_http_attempt`.
 
-**Residual:** budget enforcement is accounting, not pre-reservation. A single
-completion can spend its provider fallback chain before the post-check detects the
-overflow; in-flight parallel nodes can also spend calls before a sibling's overflow is
-seen. Pre-checks treat each infer/decide as one call. This is documented in
-`docs/LANGUAGE.md`; hard per-attempt reservations need a budget token plumbed into the
-provider trait.
+**Residual (follow-up hardening):** this audit originally only counted attempts after
+the fact. A follow-up change (section 7) moves enforcement into the provider: a shared
+`CallBudget` reserves one call **before each HTTP attempt**, reserves a prompt-token
+estimate per attempt, caps the request's `max_tokens` by the remaining output allowance,
+and cancels parallel siblings before their next call. Missing `usage` keeps the estimate
+charged rather than freeing it. The remaining limitation is estimate quality, not
+accounting: the prompt charge is `chars/4` (there is no tokenizer in the runtime), so an
+adversarial backend can still receive a prompt larger than the estimated charge; it just
+cannot make additional calls after the budget is exhausted.
 
 ### F4 — High: workflow timeout did not bound an in-flight provider call
 
@@ -128,12 +139,16 @@ asserts <1.8 s).
 **Evidence (baseline):** `budget { max_input_tokens: 1 }` with a long input exited 0 and
 reported a successful model call.
 
-**Fix:** provider-reported prompt tokens are accumulated and checked against the budget
-after each node, exactly like output tokens. The checker rejects `max_input_tokens <= 0`.
+**Fix:** provider-reported prompt tokens are accumulated and checked against the budget.
+The checker rejects `max_input_tokens <= 0`. Follow-up hardening (section 7) reserves an
+estimated prompt charge before each HTTP attempt, so a prompt that cannot fit is rejected
+before any request is sent; the estimate is reconciled with actual usage afterwards.
 
 **After:** the same probe fails with
-`budget exceeded: max_input_tokens=1 exceeded (used 4)`. Regression test:
-`audit_max_input_tokens_is_enforced`.
+`budget exceeded: max_input_tokens=1 exceeded (used 4)`. The preemptive test
+`audit_input_budget_rejects_before_http_attempt` uses a counting HTTP stub and asserts
+that **zero** requests are sent; `audit_actual_prompt_tokens_over_budget_fail_after_call`
+covers the case where actual usage exceeds the per-attempt estimate.
 
 ### F6 — High: invalid budgets and no-op `min_confidence` passed the checker
 
@@ -224,8 +239,12 @@ the honest limitations above. This audit report is linked from the README.
 | Changed schema, same graph, resume | rc 0, stale `{"a":"hello"}` | rc 1, graph mismatch |
 | 300 ms budget vs 3 s provider | 3.10 s, timeout at boundary | 0.39 s, deadline enforced |
 | 4 HTTP attempts, `max_model_calls: 1` | rc 0, reported 1 call | rc 1, used 4 |
+| Prompt exceeds `max_input_tokens` | request sent, then rc 1 | rc 1, **0** requests sent |
+| Two parallel infers, `max_model_calls: 2` | both could spend | exactly 2 requests, then stop |
+| Output cap sent to provider | workflow cap not applied | `max_tokens = min(remaining, cap)` |
+| Provider response without `usage` | uncharged | prompt estimate stays charged |
 | 1 GB declared daemon body | unbounded read | 413 at 8 MiB cap |
-| Tests | 20 | 32 (30 integration + 2 unit) |
+| Tests | 20 | 45 (42 integration + 3 unit) |
 
 ---
 
@@ -238,12 +257,13 @@ These are real and should stay on the roadmap. None of them invalidates the fixe
    breaking release should require `verify` or an explicit `unsafe`/`assume_validated`
    construct. This audit chose compatibility because existing examples and external
    scripts rely on compiling unverified workflows.
-2. **Budget enforcement is post-hoc per completion.** A provider fallback chain or
-   escalation can overspend the remaining allowance before detection. True reservation
-   requires passing a per-call allowance into `ModelProvider` and coordinating parallel
-   nodes. Also, token budgets rely on provider-reported usage; a backend that omits
-   `usage` cannot be charged, and the fresh benchmark's daemon error rows demonstrated
-   that missing usage is possible.
+2. **Budgets are preemptive but estimate-based.** Calls and prompt tokens are reserved
+   before each HTTP attempt (section 7), so a fallback chain or parallel siblings cannot
+   make unbounded additional calls. Two limits remain: the pre-call token charge is
+   `chars/4` with no tokenizer, and `max_tokens` is only a request parameter — a backend
+   may ignore it. Actual usage is reconciled when present; when absent, the estimate stays
+   charged. There is no monetary-cost budget, and cancellation stops siblings before their
+   next call but cannot interrupt a request already in flight.
 3. **`min_confidence` is only as good as the model's self-report.** The fresh benchmark
    showed SmolLM2-360M reporting confidence 1.0 on garbage; validation-failure
    escalation is the reliable trigger. `min_confidence` now fails loudly at compile time
@@ -260,8 +280,11 @@ These are real and should stay on the roadmap. None of them invalidates the fixe
    input; `min`/`max` coerce via `as_i64` (truncating Floats); comparisons on
    non-numeric operands return false rather than an error; `&&`/`||` behavior was not
    audited; the daemon has no authentication/TLS and is local-only by design.
-7. **Security testing is not a pentest.** No fuzzing of lexer/parser, no long soak, no
-   adversarial tool-output testing, no multi-user cache isolation analysis.
+7. **Security testing is not a pentest.** Section 7.4 adds deterministic regression
+   tests (300 parser/checker mutants, ten malformed-provider classes, tampered
+   checkpoints, a 100-run mock soak), but there is still no coverage-guided fuzzing,
+   no long-duration soak, no adversarial tool-output testing, and no multi-user
+   cache isolation analysis.
 8. **Model accuracy ceiling is unchanged.** See section 6.
 
 ---
@@ -328,17 +351,191 @@ weaker than advertised; it did not turn a 0.5B model into a reliable classifier.
 
 ---
 
-## 7. Recommendation
+## 7. Follow-up hardening (P1–P4)
+
+### 7.1 Preemptive budget enforcement
+
+`CallBudget` is a single atomic budget shared by every node in a workflow run. Before each
+provider HTTP attempt the provider reserves one call and an estimated prompt charge
+(`chars/4`, minimum 1); if either reservation would exceed the limit, the attempt is
+rejected **without sending a request**. Retries reserve the prompt again because they
+resend it. The remaining output allowance is sent as the request's `max_tokens` (workflow
+cap wins over per-node cap). Provider-reported usage reconciles the prompt reservation
+after the response; a response without `usage` keeps the estimate charged. A budget error
+is terminal: it does not escalate to a fallback provider. Parallel nodes share the same
+counter; when one fails, siblings are cancelled before their next call, and the reported
+`model_calls` is the authoritative counter, not a per-node sum.
+
+| Probe | Result |
+|---|---|
+| Prompt estimate exceeds `max_input_tokens` | rc 1, **0** HTTP connections (`CountingHttp`) |
+| Two parallel infers, `max_model_calls: 2` | exactly 2 requests, then terminal error |
+| Workflow `max_output_tokens: 7` | request carries `max_tokens: 7` |
+| Provider reports actual prompt tokens over budget | fails after that call; cannot unsend |
+| Fallback chain, budget 3 | sends exactly 3 requests, then stops; budget 4 succeeds and reports 4 |
+| Provider omits `usage` | estimate stays charged |
+| Hostile usage (`prompt_tokens = i64::MAX`, or negative) | clamped/saturated: fails the budget or reports 0, never wraps or refunds |
+
+Regression tests: `audit_input_budget_rejects_before_http_attempt`,
+`audit_parallel_nodes_cannot_overspend_call_budget`,
+`audit_output_cap_is_sent_to_provider`,
+`audit_actual_prompt_tokens_over_budget_fail_after_call`,
+`audit_provider_fallback_chain_counts_each_http_attempt`,
+`audit_hostile_usage_cannot_wrap_or_refund_tokens`, and the unit test
+`negative_or_missing_usage_never_refunds_budget`.
+
+**Residual:** the estimate is not a tokenizer; a prompt can cost more than `chars/4`.
+`max_tokens` is a request parameter that a backend may ignore. Cancellation cannot
+interrupt a request already in flight. No monetary-cost budget exists.
+
+### 7.2 False accepts and lexical verification
+
+Two studies, both on the ticket-triage task.
+
+**Offline re-scoring** (`scripts/verification_analysis.py`) applies verifier policies to
+the predictions already recorded in the `ff5a00c` fresh 60-task run:
+
+| Model / policy | Accepted | Correct | False accepts | Precision | Coverage |
+|---|---|---|---|---|---|
+| Qwen current verify | 18 | 15 | 3 | 83.3% | 30.0% |
+| Qwen + keyword support | 15 | 15 | 0 | 100% | 25.0% |
+| Qwen + keyword + normalization | 41 | 41 | 0 | 100% | 68.3% |
+| Qwen normalization only | 60 | 41 | 19 | 68.3% | 100% |
+| SmolLM current verify | 36 | 15 | 21 | 41.7% | 60.0% |
+| SmolLM + keyword support | 15 | 15 | 0 | 100% | 25.0% |
+| SmolLM + keyword + normalization | 30 | 30 | 0 | 100% | 50.0% |
+| SmolLM normalization only | 60 | 30 | 30 | 50.0% | 100% |
+
+The keyword policy is the implementable part and was added to the workflow's `verify`
+block (`examples/ticket.ast`): a predicted issue needs lexical support in the email, and
+`other` is rejected when concrete-issue wording is present. The normalization policy
+requires conditionals/record update, which the current language does not express; it
+remains offline evidence only. **All of these lists were chosen after looking at the same
+60 rows, so the 100% figures are retrospective, not out-of-sample.**
+
+**End-to-end on a new scenario** (fresh generator draw, same 60-task templates, 15 per
+issue; one model at a time; identical prompt/backend):
+
+| Model / arm | Correct | Accepted | False accepts | Refused | Precision | Mean ms |
+|---|---|---|---|---|---|---|
+| Qwen RAW_GRAMMAR | 18/60 | 60 | 42 | 0 | 30.0% | 950 |
+| Qwen ASTER_VERIFIED | 18/60 | 22 | 4 | 38 | 81.8% | 967 |
+| Qwen ASTER_STRICT | 19/60 | 19 | 0 | 41 | 100% | 940 |
+| SmolLM RAW_GRAMMAR | 15/60 | 60 | 45 | 0 | 25.0% | 1197 |
+| SmolLM ASTER_VERIFIED | 15/60 | 40 | 25 | 20 | 37.5% | 1218 |
+| SmolLM ASTER_STRICT | 15/60 | 15 | 0 | 45 | 100% | 1241 |
+
+Strict vs verified correctness was 18/1/0/41 (both/only-strict/only-verified/neither,
+exact p=1.0) on Qwen and 15/0/0/45 (p=1.0) on SmolLM. Strict vs verified false accepts
+was 0/0/4/56 (p=0.125) on Qwen and 0/0/25/35 (p<0.001) on SmolLM. In plain terms: strict
+verification did not make the model reliably right more often: it added one correct row on
+Qwen (18→19) and none on SmolLM, with exact McNemar p=1.0 in both cases, while converting
+silent wrong answers into loud refusals. The SmolLM reduction is statistically clear but is entirely a
+coverage-for-precision trade. Refused requests still perform one inference call, so no
+call saving is claimed.
+
+**Honesty limits.** The strict keyword lists come from the same generator's issue
+templates, and the new scenario is a fresh random draw from those templates, not a
+template-disjoint or distribution-shift test. With 0 errors in 19 accepted rows the
+one-sided 95% Clopper–Pearson upper bound is about 14.6% (15 accepted: about 18.1%), well
+above the pre-set 5% risk target. The result therefore supports a narrow claim: lexical
+support checks can eliminate the measured false accepts when the domain vocabulary is
+known, at the cost of coverage. It does not support a general accuracy or safety claim on
+unseen phrasing. Section 6 remains the honest out-of-distribution ceiling.
+
+### 7.3 Four-arm Cognitive JIT benchmark (dataset600)
+
+Script: `scripts/jit_verify_bench.py`. Pre-set acceptable accuracy-loss margin: 5
+percentage points (declared in the script before any results). Protocol: dataset600
+train 300 → content-recorded `confirmed` traces only (189/300 succeeded); val 148 →
+20-example holdout gate + calibration (106 accepted, 0 errors, one-sided 95%
+Clopper–Pearson UCB 2.79% ≤ 5% target, τ=2, trained_on=80); test 152 measured once,
+never used for learning. Arms rotated per example; identical model
+(Qwen2.5-0.5B-Instruct via Ollama), prompt, schema, temperature 0. This is a
+**template-mixed** split — train/val/test share templates — and is deliberately not
+combined with section 6 or the 60-task benchmark.
+
+| Arm | Correct /152 | Accepted | Refused | Deterministic (0 calls) | False deterministic | True calls* | Mean ms |
+|---|---|---|---|---|---|---|---|
+| RAW_GRAMMAR | 101 (66.4%) | 152 | 0 | 0 | — | 152 | 951 |
+| ASTER_VERIFIED | 101 (66.4%) | 101 (100% precision) | 51 | 0 | — | 152 | 956 |
+| ASTER_JIT | 105 (69.1%) | 152 | 0 | 23 (15.1%) | 0/23 | 129 | 844 |
+| ASTER_JIT_VERIFY | 106 (69.7%) | 106 (100% precision) | 46 | 23 (15.1%) | 0/23 | 129 | 837 |
+
+\* The raw fixture (`fixtures/jit_verify_bench_results.json`) reports VERIFIED=101 and
+JIT_VERIFY=83 because daemon error rows carry `model_calls: None`. A verify refusal
+happened *after* its inference call, so true calls are 152 and 129 respectively.
+
+Exact paired McNemar on correctness: JIT vs VERIFIED 100/5/1/46, p=0.109; JIT_VERIFY
+vs VERIFIED 101/5/0/46, p=0.03125 uncorrected (not significant after Bonferroni over
+the three comparisons, α=0.0167, and based on only 5 discordant pairs); RAW vs
+VERIFIED 101/0/0/51, p=1.0 (verified mode's correct set is identical to raw: verify
+converts wrong answers into refusals, it does not fix them). Verdict vs the pre-set
+margin: **PASS** — JIT+verify 69.7% vs verified 66.4% is +3.3 pts, inside the 5-pt
+loss allowance. Holdout gate (val, 20 examples): 14/20 passed, fallback rate 0.30,
+false-deterministic 0.0 for both artifacts.
+
+Honest limits:
+
+- **0/23 false-deterministic on test is not proof of ≤5% risk.** The one-sided 95%
+  Clopper–Pearson upper bound for 0/23 is 12.2%. The ≤5% statement rests on the
+  separate calibration sample (0/106, UCB 2.79%), not on the test rows.
+- **Economics are negative at this scale.** Deterministic execution saved 23 calls per
+  152 requests (0.151 calls/request). Collection alone cost 300 train inferences, so
+  break-even is ≈300/0.151 ≈ 1,980 requests — before the 49 s compile and calibration
+  calls. At N=152 the measured run is net-negative by ≈277 calls. The saving is a
+  per-request rate, not a demonstrated net saving.
+- **Template-mixed, not template-disjoint.** Section 6's certified v2 result (19/243
+  deterministic, 50.6% vs 49.4%, p=0.125) remains the out-of-distribution ceiling; do
+  not quote the 69.7% figure as generalization.
+- Mean latency improves ~12% in JIT arms; p95 does not (1736–1781 ms vs 1639–1654 ms),
+  so no tail-latency claim is made.
+
+### 7.4 Security and production testing
+
+Code changes: the daemon accepts `ASTER_DAEMON_TOKEN`; when set (non-empty), `POST
+/run` requires `Authorization: Bearer <token>` (length-checked, constant-time
+comparison, 401 before the body is parsed or executed; `/health` stays open and
+returns only version/service). An empty token is a startup error, not a silent
+downgrade. Accepted sockets get 15 s read/write timeouts so a stalled client cannot
+hold a handler thread indefinitely. Native TLS is **not** implemented: the daemon
+binds `127.0.0.1` only and must sit behind a TLS-terminating reverse proxy if reached
+beyond the local machine (`docs/SECURITY.md`).
+
+Regression tests (all `security_*` in `tests/integration.rs`, deterministic, no
+network beyond loopback stubs):
+
+| Test | Coverage |
+|---|---|
+| `security_parser_and_checker_survive_mutated_sources` | 300 seeded mutants of three programs; parser/checker must not panic |
+| `security_malformed_provider_responses_fail_cleanly` | invalid JSON, HTML, `{}`, empty/missing choices, non-JSON content, null content, non-array choices, 100 KB content — each fails with a non-empty error; wrong-typed `usage` is the one documented leniency (treated as missing, estimate kept charged) |
+| `security_tool_registry_rejects_unregistered_and_unapproved_actions` | unknown tool refused; `approval: required` refuses without `ASTER_APPROVE_ACT=1`, runs with it |
+| `security_checkpoint_rejects_truncated_and_tampered_files` | truncated JSON, forged `graph_hash`, unknown completed node id all rejected; restored file resumes |
+| `security_concurrent_checkpoint_writes_remain_valid` | 8 threads write checkpoints in one directory; 8 unique, valid format-2 files |
+| `security_short_soak_repeats_mock_runs` | 100 sequential mock runs, each returns a schema-valid value |
+| `security_daemon_requires_bearer_token_when_configured` | real daemon process: `/health` 200 open; `/run` 401 with missing and wrong tokens; 200 with the correct token; empty token fails startup |
+
+Residual gaps (unchanged in kind, narrowed in degree): no coverage-guided fuzzing
+(mutants are seeded and local), no long-duration soak, no connection-count or rate
+limiting (one OS thread per connection), no native TLS, and the authenticated `/run`
+`file` field still reads a local path — only token holders may use it.
+
+---
+
+## 8. Recommendation
 
 Ship the fixes as a patch release (they are backward compatible except that invalid
 programs now fail the checker, over-budget runs now fail, and checkpoints from older
 builds are rejected). Before a 1.0 claim:
 
 1. Make unverified `Candidate<T>` returns a hard error or an explicit opt-in.
-2. Add per-call budget reservation so a provider chain cannot overspend.
+2. ~~Add per-call budget reservation so a provider chain cannot overspend.~~ Done
+   (section 7.1), including hostile-usage clamping.
 3. Run a template-disjoint, distribution-shift JIT evaluation with enough confirmed
    traces for the certification bound, and report refusals/coverage alongside accuracy.
-4. Fuzz the lexer/parser and model-output extractor; add a daemon auth story if it ever
-   leaves localhost.
+   The four-arm run in 7.3 is template-mixed and does not discharge this.
+4. ~~Fuzz the lexer/parser and add a daemon auth story~~ Deterministic mutation tests,
+   malformed-provider tests, and Bearer-token daemon auth landed (7.4); coverage-guided
+   fuzzing, a long soak, connection limiting, and native TLS remain open.
 5. Keep the real-world benchmark honest: report model-bound accuracy, refusals, and
    paired discordant counts, never a speedup that the data does not support.

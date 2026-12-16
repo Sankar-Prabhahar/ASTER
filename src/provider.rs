@@ -2,6 +2,7 @@ use crate::ast::*;
 use crate::value::Value as AValue;
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct Completion {
@@ -23,8 +24,8 @@ impl Completion {
     pub fn new(value: AValue, pt: Option<i64>, ct: Option<i64>, raw: String) -> Self {
         Self {
             value,
-            prompt_tokens: pt,
-            completion_tokens: ct,
+            prompt_tokens: pt.map(|v| v.max(0)),
+            completion_tokens: ct.map(|v| v.max(0)),
             raw,
             prompt_ms: 0.0,
             schema_ms: 0.0,
@@ -38,6 +39,186 @@ impl Completion {
 /// (content, prompt_tokens, completion_tokens, ttft_ms, gen_ms, http_calls)
 pub type RawCompletion = (String, Option<i64>, Option<i64>, f64, f64, i64);
 
+/// Thread-safe, preemptive budget shared by every provider call in one workflow.
+///
+/// `try_reserve_call` is the hard gate: it is executed *before* each HTTP
+/// attempt, so a provider fallback chain cannot spend more calls than the
+/// remaining allowance. Token budget is necessarily estimate-based before a
+/// call (a chars/4 prompt estimate) and is reconciled with provider-reported
+/// usage afterwards; missing usage leaves the estimate charged, never zero.
+pub struct CallBudget {
+    max_calls: i64,
+    remaining_calls: AtomicI64,
+    used_calls: AtomicI64,
+    max_input_tokens: i64,
+    remaining_input: AtomicI64,
+    max_output_tokens: i64,
+    remaining_output: AtomicI64,
+    cancelled: AtomicBool,
+}
+
+impl CallBudget {
+    pub fn new(max_calls: i64, max_input_tokens: i64, max_output_tokens: i64) -> Self {
+        Self {
+            max_calls,
+            remaining_calls: AtomicI64::new(max_calls),
+            used_calls: AtomicI64::new(0),
+            max_input_tokens,
+            remaining_input: AtomicI64::new(max_input_tokens),
+            max_output_tokens,
+            remaining_output: AtomicI64::new(max_output_tokens),
+            cancelled: AtomicBool::new(false),
+        }
+    }
+    pub fn unbounded() -> Self {
+        Self::new(i64::MAX, i64::MAX, i64::MAX)
+    }
+    fn is_bounded(v: i64) -> bool {
+        v != i64::MAX
+    }
+    pub fn try_reserve_call(&self) -> Result<(), String> {
+        loop {
+            let rem = self.remaining_calls.load(Ordering::SeqCst);
+            if rem <= 0 {
+                self.cancelled.store(true, Ordering::SeqCst);
+                return Err(format!(
+                    "budget exceeded: max_model_calls={} exceeded (used {})",
+                    self.max_calls,
+                    self.used_calls.load(Ordering::SeqCst)
+                ));
+            }
+            if self
+                .remaining_calls
+                .compare_exchange(rem, rem - 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                self.used_calls.fetch_add(1, Ordering::SeqCst);
+                return Ok(());
+            }
+        }
+    }
+    /// Reserve an estimated input-token charge before an HTTP attempt. The
+    /// estimate is deliberately conservative (chars/4, at least 1) because the
+    /// runtime has no tokenizer; the actual charge is reconciled after the call.
+    pub fn reserve_input_estimate(&self, chars: usize) -> Result<i64, String> {
+        if !Self::is_bounded(self.max_input_tokens) {
+            return Ok(0);
+        }
+        let est = i64::try_from(chars.div_ceil(4).max(1)).unwrap_or(i64::MAX);
+        loop {
+            let rem = self.remaining_input.load(Ordering::SeqCst);
+            if rem < est {
+                self.cancelled.store(true, Ordering::SeqCst);
+                return Err(format!(
+                    "budget exceeded: max_input_tokens={} would be exceeded (estimated {} more, {} left)",
+                    self.max_input_tokens, est, rem.max(0)
+                ));
+            }
+            if self
+                .remaining_input
+                .compare_exchange(rem, rem - est, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return Ok(est);
+            }
+        }
+    }
+    /// Replace a reserved estimate with actual provider-reported prompt tokens.
+    /// `None` keeps the estimate charged (never silently free). Negative or
+    /// absurd provider values are clamped/saturated so a hostile response
+    /// cannot wrap the counter into looking unspent.
+    pub fn reconcile_input(&self, reserved: i64, actual: Option<i64>) {
+        if !Self::is_bounded(self.max_input_tokens) || reserved <= 0 {
+            return;
+        }
+        if let Some(actual) = actual {
+            let actual = actual.max(0);
+            if actual >= reserved {
+                Self::saturating_sub(&self.remaining_input, actual - reserved);
+            } else {
+                Self::saturating_add(&self.remaining_input, reserved - actual);
+            }
+        }
+    }
+    fn saturating_sub(counter: &AtomicI64, amount: i64) {
+        let _ = counter.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
+            Some(cur.saturating_sub(amount.max(0)))
+        });
+    }
+    fn saturating_add(counter: &AtomicI64, amount: i64) {
+        let _ = counter.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
+            Some(cur.saturating_add(amount.max(0)))
+        });
+    }
+    /// Provider-side output cap: never ask the backend for more tokens than the
+    /// workflow has left. Reject before the request when the budget is spent.
+    pub fn output_cap(&self, requested: Option<i64>) -> Result<Option<i64>, String> {
+        if !Self::is_bounded(self.max_output_tokens) {
+            return Ok(requested);
+        }
+        let rem = self.remaining_output.load(Ordering::SeqCst);
+        if rem <= 0 {
+            self.cancelled.store(true, Ordering::SeqCst);
+            return Err(format!(
+                "budget exceeded: max_output_tokens={} exceeded (used {})",
+                self.max_output_tokens,
+                self.max_output_tokens.saturating_sub(rem)
+            ));
+        }
+        Ok(Some(match requested {
+            Some(n) => n.min(rem),
+            None => rem,
+        }))
+    }
+    pub fn observe_output(&self, completion_tokens: Option<i64>) {
+        if !Self::is_bounded(self.max_output_tokens) {
+            return;
+        }
+        if let Some(ct) = completion_tokens {
+            // A negative or zero usage never refunds the output allowance.
+            let ct = ct.max(0);
+            Self::saturating_sub(&self.remaining_output, ct);
+        }
+    }
+    /// True when the run must stop: a hard call reservation failed or actual
+    /// token usage overshot the workflow allowance.
+    pub fn check(&self) -> Option<String> {
+        if Self::is_bounded(self.max_input_tokens) {
+            let rem = self.remaining_input.load(Ordering::SeqCst);
+            if rem < 0 {
+                return Some(format!(
+                    "budget exceeded: max_input_tokens={} exceeded (used {})",
+                    self.max_input_tokens,
+                    self.max_input_tokens.saturating_sub(rem)
+                ));
+            }
+        }
+        if Self::is_bounded(self.max_output_tokens) {
+            let rem = self.remaining_output.load(Ordering::SeqCst);
+            if rem < 0 {
+                return Some(format!(
+                    "budget exceeded: max_output_tokens={} exceeded (used {})",
+                    self.max_output_tokens,
+                    self.max_output_tokens.saturating_sub(rem)
+                ));
+            }
+        }
+        None
+    }
+    pub fn used_calls(&self) -> i64 {
+        self.used_calls.load(Ordering::SeqCst)
+    }
+    pub fn remaining_calls(&self) -> i64 {
+        self.remaining_calls.load(Ordering::SeqCst)
+    }
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
 pub trait ModelProvider: Send + Sync {
     fn name(&self) -> &str;
     #[allow(clippy::too_many_arguments)]
@@ -50,12 +231,15 @@ pub trait ModelProvider: Send + Sync {
         max_output_tokens: Option<i64>,
         // Remaining wall-clock allowance for this call (None = provider default).
         timeout: Option<std::time::Duration>,
+        // Shared preemptive budget for this workflow (None = unaccounted caller).
+        budget: Option<&CallBudget>,
     ) -> Result<Completion, String>;
     fn complete_choice(
         &self,
         input: &AValue,
         choices: &[String],
         timeout: Option<std::time::Duration>,
+        budget: Option<&CallBudget>,
     ) -> Result<Completion, String>;
     fn capabilities(&self) -> Json {
         json!({"structured_output": true, "streaming": false, "prefix_cache": false})
@@ -230,8 +414,19 @@ impl ModelProvider for MockProvider {
         _temperature: f64,
         _max_output_tokens: Option<i64>,
         _timeout: Option<std::time::Duration>,
+        budget: Option<&CallBudget>,
     ) -> Result<Completion, String> {
         let input_text = input.as_text();
+        let reservation = match budget {
+            Some(b) => Some(b.reserve_input_estimate(input_text.len() + 32)?),
+            None => None,
+        };
+        if let Some(b) = budget {
+            if let Err(e) = b.try_reserve_call() {
+                b.reconcile_input(reservation.unwrap_or(0), Some(0));
+                return Err(e);
+            }
+        }
         let val = match schema {
             Some(sc) => {
                 let mut obj = serde_json::Map::new();
@@ -256,6 +451,10 @@ impl ModelProvider for MockProvider {
         let raw = val.to_string();
         let ct = (raw.len() / 4).max(1) as i64;
         let pt = (input_text.len() / 4).max(1) as i64;
+        if let Some(b) = budget {
+            b.reconcile_input(reservation.unwrap_or(0), Some(pt));
+            b.observe_output(Some(ct));
+        }
         Ok(Completion::new(
             AValue::from_json(&val),
             Some(pt),
@@ -268,7 +467,19 @@ impl ModelProvider for MockProvider {
         input: &AValue,
         choices: &[String],
         _timeout: Option<std::time::Duration>,
+        budget: Option<&CallBudget>,
     ) -> Result<Completion, String> {
+        let input_text = input.as_text();
+        let reservation = match budget {
+            Some(b) => Some(b.reserve_input_estimate(input_text.len() + 32)?),
+            None => None,
+        };
+        if let Some(b) = budget {
+            if let Err(e) = b.try_reserve_call() {
+                b.reconcile_input(reservation.unwrap_or(0), Some(0));
+                return Err(e);
+            }
+        }
         let text = input.as_text().to_lowercase();
         let mut best = choices.first().cloned().unwrap_or_default();
         for c in choices {
@@ -299,9 +510,14 @@ impl ModelProvider for MockProvider {
                 }
             }
         }
+        let pt = (input_text.len() / 4).max(1) as i64;
+        if let Some(b) = budget {
+            b.reconcile_input(reservation.unwrap_or(0), Some(pt));
+            b.observe_output(Some(1));
+        }
         Ok(Completion::new(
             AValue::Text(best.clone()),
-            Some((input.as_text().len() / 4).max(1) as i64),
+            Some(pt),
             Some(1),
             best,
         ))
@@ -465,12 +681,16 @@ impl OpenAiProvider {
             })?
             .to_string();
         let usage = resp.get("usage");
+        // Clamp at the parse site: negative provider usage is treated as 0 so it
+        // can neither refund budget nor appear as a negative total downstream.
         let pt = usage
             .and_then(|u| u.get("prompt_tokens"))
-            .and_then(|v| v.as_i64());
+            .and_then(|v| v.as_i64())
+            .map(|v| v.max(0));
         let ct = usage
             .and_then(|u| u.get("completion_tokens"))
-            .and_then(|v| v.as_i64());
+            .and_then(|v| v.as_i64())
+            .map(|v| v.max(0));
         Ok((content, pt, ct, ttft_ms, (total_ms - ttft_ms).max(0.0), 1))
     }
 }
@@ -489,6 +709,7 @@ impl ModelProvider for OpenAiProvider {
         temperature: f64,
         max_output_tokens: Option<i64>,
         timeout: Option<std::time::Duration>,
+        budget: Option<&CallBudget>,
     ) -> Result<Completion, String> {
         // Embed the target JSON schema in the prompt: `response_format: json_object`
         // alone does NOT tell the model which keys to produce (works on some hosted
@@ -520,26 +741,57 @@ impl ModelProvider for OpenAiProvider {
         // fall back to json_object, then plain prompting, if the backend rejects it.
         let sname = schema.map(|sc| sc.name.clone());
         let eff_max = max_output_tokens.or(Some(512));
+        let input_chars = system.len() + user.len() + 32;
         let started = std::time::Instant::now();
         let mut calls: i64 = 0;
         let attempt: Result<RawCompletion, String> = match &sj {
             Some(s) => {
                 // Fallback chain: grammar json_schema (2 tries) -> json_object -> plain (hard cap 128).
-                // Each attempted HTTP request is counted in `model_calls`; the total chain is
-                // bounded by the caller's remaining timeout, not 4x that timeout.
+                // Each attempted HTTP request reserves one call *before* it is sent and is
+                // charged its own prompt estimate: a retry resends the full prompt, so one
+                // charge per `complete_structured` call would undercount input tokens by
+                // the number of attempts.
                 let mut last_err = String::from("no provider attempt made");
                 let mut ok: Option<RawCompletion> = None;
-                for (mode, cap) in [
+                for (mode, requested_cap) in [
                     (2u8, eff_max),
                     (2u8, eff_max),
                     (1u8, eff_max),
                     (0u8, Some(128)),
                 ] {
+                    if let Some(b) = budget {
+                        if b.is_cancelled() {
+                            return Err(
+                                "budget exceeded: workflow cancelled by a parallel budget failure"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    let cap = match budget.map(|b| b.output_cap(requested_cap)).transpose() {
+                        Ok(Some(c)) => c,
+                        Ok(None) => requested_cap,
+                        Err(e) => return Err(e),
+                    };
+                    let input_charge = match budget {
+                        Some(b) => Some(b.reserve_input_estimate(input_chars)?),
+                        None => None,
+                    };
                     let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
                     if remaining == Some(std::time::Duration::ZERO) {
+                        // No request is sent: release this attempt's prompt estimate.
+                        if let Some(b) = budget {
+                            b.reconcile_input(input_charge.unwrap_or(0), Some(0));
+                        }
                         last_err =
                             "provider call timed out (workflow timeout budget exhausted)".into();
                         break;
+                    }
+                    if let Some(b) = budget {
+                        if let Err(e) = b.try_reserve_call() {
+                            // Rejected before HTTP: the prompt charge must be released.
+                            b.reconcile_input(input_charge.unwrap_or(0), Some(0));
+                            return Err(e);
+                        }
                     }
                     calls += 1;
                     match self.complete_raw_mode(
@@ -553,9 +805,15 @@ impl ModelProvider for OpenAiProvider {
                         remaining,
                     ) {
                         Ok(r) => {
+                            if let Some(b) = budget {
+                                b.reconcile_input(input_charge.unwrap_or(0), r.1);
+                                b.observe_output(r.2);
+                            }
                             ok = Some(r);
                             break;
                         }
+                        // Request was sent: keep the conservative estimate charged when
+                        // the provider fails without reporting usage.
                         Err(e) => last_err = e,
                     }
                 }
@@ -565,8 +823,40 @@ impl ModelProvider for OpenAiProvider {
                 }
             }
             None => {
+                if let Some(b) = budget {
+                    if b.is_cancelled() {
+                        return Err(
+                            "budget exceeded: workflow cancelled by a parallel budget failure"
+                                .to_string(),
+                        );
+                    }
+                }
+                let cap = match budget.map(|b| b.output_cap(eff_max)).transpose() {
+                    Ok(Some(c)) => c,
+                    Ok(None) => eff_max,
+                    Err(e) => return Err(e),
+                };
+                let input_charge = match budget {
+                    Some(b) => Some(b.reserve_input_estimate(input_chars)?),
+                    None => None,
+                };
+                if let Some(b) = budget {
+                    if let Err(e) = b.try_reserve_call() {
+                        b.reconcile_input(input_charge.unwrap_or(0), Some(0));
+                        return Err(e);
+                    }
+                }
                 calls += 1;
-                self.complete_raw(&system, &user, temperature, eff_max, true, timeout)
+                match self.complete_raw(&system, &user, temperature, cap, true, timeout) {
+                    Ok(r) => {
+                        if let Some(b) = budget {
+                            b.reconcile_input(input_charge.unwrap_or(0), r.1);
+                            b.observe_output(r.2);
+                        }
+                        Ok(r)
+                    }
+                    Err(e) => Err(e),
+                }
             }
         };
         let (content, pt, ct, ttft_ms, gen_ms, _) = attempt?;
@@ -589,14 +879,55 @@ impl ModelProvider for OpenAiProvider {
         input: &AValue,
         choices: &[String],
         timeout: Option<std::time::Duration>,
+        budget: Option<&CallBudget>,
     ) -> Result<Completion, String> {
         let system = format!("Choose exactly one of these options and reply with ONLY that exact option text, nothing else: {}", choices.join(", "));
         let user = match input {
             AValue::Text(s) => s.clone(),
             other => other.to_json().to_string(),
         };
+        let input_charge = match budget {
+            Some(b) => Some(b.reserve_input_estimate(system.len() + user.len() + 32)?),
+            None => None,
+        };
+        if let Some(b) = budget {
+            if b.is_cancelled() {
+                b.reconcile_input(input_charge.unwrap_or(0), Some(0));
+                return Err(
+                    "budget exceeded: workflow cancelled by a parallel budget failure".to_string(),
+                );
+            }
+        }
+        let cap = match budget.map(|b| b.output_cap(Some(64))).transpose() {
+            Ok(Some(c)) => c,
+            Ok(None) => Some(64),
+            Err(e) => {
+                if let Some(b) = budget {
+                    b.reconcile_input(input_charge.unwrap_or(0), Some(0));
+                }
+                return Err(e);
+            }
+        };
+        if let Some(b) = budget {
+            if let Err(e) = b.try_reserve_call() {
+                b.reconcile_input(input_charge.unwrap_or(0), Some(0));
+                return Err(e);
+            }
+        }
         let (content, pt, ct, ttft_ms, gen_ms, calls) =
-            self.complete_raw(&system, &user, 0.0, Some(64), false, timeout)?;
+            match self.complete_raw(&system, &user, 0.0, cap, false, timeout) {
+                Ok(x) => x,
+                Err(e) => {
+                    if let Some(b) = budget {
+                        b.reconcile_input(input_charge.unwrap_or(0), None);
+                    }
+                    return Err(e);
+                }
+            };
+        if let Some(b) = budget {
+            b.reconcile_input(input_charge.unwrap_or(0), pt);
+            b.observe_output(ct);
+        }
         let txt = content.trim().trim_matches('"').trim().to_string();
         let chosen = choices
             .iter()
@@ -863,5 +1194,40 @@ mod tests {
         assert_eq!(extract_json("```\n{\"a\":2}\n```\nnote").unwrap()["a"], 2);
         assert!(extract_json("not json 中文").is_err());
         assert!(extract_json("{\"a\": 中}").is_err());
+    }
+
+    #[test]
+    fn negative_or_missing_usage_never_refunds_budget() {
+        let b = CallBudget::new(2, 100, 10);
+        assert!(b.try_reserve_call().is_ok());
+        assert!(b.try_reserve_call().is_ok());
+        assert!(b.try_reserve_call().is_err());
+        assert_eq!(b.used_calls(), 2);
+
+        let b = CallBudget::new(1, 100, 10);
+        let reserved = b.reserve_input_estimate(400).unwrap();
+        assert_eq!(reserved, 100);
+        b.reconcile_input(reserved, Some(-5));
+        // Negative usage clamps to 0, so reconciliation returns at most the
+        // reservation itself: remaining reaches the max again, never above it.
+        // A second full reservation succeeds, a third must fail.
+        assert_eq!(b.reserve_input_estimate(400).unwrap(), 100);
+        assert!(
+            b.reserve_input_estimate(4).is_err(),
+            "budget was fabricated"
+        );
+
+        b.observe_output(Some(-1000));
+        assert_eq!(
+            b.output_cap(None).unwrap(),
+            Some(10),
+            "negative completion usage must not raise the output cap"
+        );
+        b.observe_output(None);
+        assert_eq!(
+            b.output_cap(None).unwrap(),
+            Some(10),
+            "missing usage must keep the allowance unchanged"
+        );
     }
 }

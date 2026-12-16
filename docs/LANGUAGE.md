@@ -119,12 +119,20 @@ at-least-once for in-flight steps; completion is what checkpointing guarantees.
 Zero/negative token and concurrency budgets are compile errors. `timeout` is a
 wall-clock deadline passed down into in-flight provider HTTP calls (default
 120s, 7-day maximum). `max_model_calls` counts actual provider HTTP attempts,
-including repair retries, fallback-provider escalation and each provider's
-internal grammar -> json_object -> plain fallback chain; `act` tool calls are
-not model calls. Token budgets use provider-reported usage: calls that return
-no usage cannot be charged, and a multi-attempt completion is detected as
-over-budget after it returns (the spent calls are already made). Pre-checks
-treat each `infer`/`decide` as at least one call.
+including repair retries, fallback-provider escalation, each provider's
+internal grammar -> json_object -> plain fallback chain, and concurrent sibling
+nodes; `act` tool calls are not model calls.
+
+Token budgets are enforced preemptively, before each HTTP attempt. The provider
+reserves one call plus an estimated prompt-token charge (chars/4, at least 1)
+and refuses to send the request when the call or token budget would be
+exceeded. Retries resend the prompt, so every attempt reserves the prompt
+estimate again. The remaining output allowance is sent to the provider as
+`max_tokens`; the workflow-level `max_output_tokens` takes precedence over a
+per-node cap. Provider-reported usage reconciles the reservation after the
+response. When a response carries no usage, the estimate stays charged, so an
+unaccountable provider cannot spend budget silently. Budget exhaustion is
+terminal and does not escalate to a fallback provider.
 
 ## Examples
 

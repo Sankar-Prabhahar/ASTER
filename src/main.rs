@@ -113,6 +113,7 @@ enum Cmd {
     Doctor,
     /// Persistent daemon: eliminates per-run process spawn; caches compiled programs.
     /// HTTP JSON API: GET /health, GET /stats, POST /run {source|file, input, mock?}
+    /// HTTP daemon (binds 127.0.0.1; set ASTER_DAEMON_TOKEN to require Bearer auth on /run)
     Serve {
         #[arg(long, default_value = "8787")]
         port: u16,
@@ -1192,7 +1193,7 @@ fn cmd_eval(
                     fallback_n += 1;
                 }
                 model_calls += o.model_calls;
-                prompt_tokens += o.prompt_tokens.unwrap_or(0);
+                prompt_tokens = prompt_tokens.saturating_add(o.prompt_tokens.unwrap_or(0));
                 completion_tokens += o.completion_tokens.unwrap_or(0);
                 let learned = o
                     .trace
@@ -1604,23 +1605,47 @@ struct DaemonState {
     store: Arc<TraceStore>,
     flights: Arc<Mutex<HashMap<String, Arc<Flight>>>>,
     semantic: Arc<Mutex<HashMap<String, Vec<SemanticEntry>>>>,
+    /// Bearer token required for POST /run when ASTER_DAEMON_TOKEN is set.
+    auth_token: Option<String>,
 }
 
 fn serve(port: u16, mock_default: bool) -> Result<u8> {
+    let auth_token = match std::env::var("ASTER_DAEMON_TOKEN") {
+        Ok(t) if t.is_empty() => {
+            anyhow::bail!(
+                "ASTER_DAEMON_TOKEN is set but empty; unset it to disable auth or provide a non-empty token"
+            )
+        }
+        Ok(t) => Some(t),
+        Err(_) => None,
+    };
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let state = Arc::new(DaemonState {
         cache: Arc::new(Mutex::new(HashMap::new())),
         store: Arc::new(open_store(&PathBuf::from(".aster/traces"))?),
         flights: Arc::new(Mutex::new(HashMap::new())),
         semantic: Arc::new(Mutex::new(HashMap::new())),
+        auth_token,
     });
     println!(
-        "aster daemon listening on http://127.0.0.1:{} (mock_default={})",
-        port, mock_default
+        "aster daemon listening on http://127.0.0.1:{} (mock_default={}, auth={})",
+        port,
+        mock_default,
+        if state.auth_token.is_some() {
+            "bearer-token"
+        } else {
+            "none"
+        }
     );
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {
+                // A stalled local client must not hold a handler thread forever.
+                // These are per-read/write timeouts, not a total request budget.
+                s.set_read_timeout(Some(std::time::Duration::from_secs(15)))
+                    .ok();
+                s.set_write_timeout(Some(std::time::Duration::from_secs(15)))
+                    .ok();
                 let state = state.clone();
                 std::thread::spawn(move || {
                     let _ = handle_conn(s, state, mock_default);
@@ -1636,10 +1661,23 @@ fn respond(stream: &mut TcpStream, status: u16, body: &serde_json::Value) -> std
     let text = body.to_string();
     let reason = match status {
         200 => "OK",
+        401 => "Unauthorized",
         413 => "Payload Too Large",
         _ => "Bad Request",
     };
     write!(stream, "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", status, reason, text.len(), text)
+}
+
+/// Compare two byte strings without an early exit on the first mismatch.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 fn collect_input_tokens(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
@@ -1963,6 +2001,36 @@ fn handle_conn(
             method = tok;
         } else if path.is_empty() {
             path = tok;
+        }
+    }
+    if method == "POST" && path == "/run" {
+        if let Some(expected) = state.auth_token.as_deref() {
+            let header = headers.lines().find_map(|l| {
+                let lower = l.to_ascii_lowercase();
+                lower
+                    .strip_prefix("authorization:")
+                    .map(|v| v.trim().to_string())
+            });
+            let supplied = header.as_deref().and_then(|h| {
+                if h.len() >= 7 && h[..7].eq_ignore_ascii_case("bearer ") {
+                    Some(h[7..].trim())
+                } else {
+                    None
+                }
+            });
+            let authorized = supplied
+                .map(|t| constant_time_eq(t.as_bytes(), expected.as_bytes()))
+                .unwrap_or(false);
+            if !authorized {
+                return respond(
+                    &mut stream,
+                    401,
+                    &serde_json::json!({
+                        "ok": false,
+                        "error": "unauthorized: send Authorization: Bearer <ASTER_DAEMON_TOKEN>"
+                    }),
+                );
+            }
         }
     }
     let content_length: usize = headers
