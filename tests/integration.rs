@@ -940,3 +940,651 @@ fn cli_eval_and_lsp_smoke() {
     assert!(buf.contains(aster_lib::VERSION), "{}", buf);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// Audit 2026-12 regression tests (hardening: budgets, checkpoints, JSON, types)
+// ---------------------------------------------------------------------------
+use aster_lib::checker::check_program as audit_check;
+use aster_lib::ir::lower as audit_lower;
+use aster_lib::parser::parse as audit_parse;
+use aster_lib::runtime::{execute as audit_execute, RuntimeConfig as AuditCfg};
+
+static AUDIT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct RealEnvGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev: Vec<(&'static str, Option<String>)>,
+}
+impl RealEnvGuard {
+    fn new(port: u16) -> Self {
+        let lock = AUDIT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = [
+            "ASTER_USE_REAL_PROVIDER",
+            "ASTER_BASE_URL",
+            "ASTER_MODEL",
+            "ASTER_API_KEY",
+        ]
+        .into_iter()
+        .map(|k| (k, std::env::var(k).ok()))
+        .collect();
+        std::env::set_var("ASTER_USE_REAL_PROVIDER", "1");
+        std::env::set_var("ASTER_BASE_URL", format!("http://127.0.0.1:{}/v1", port));
+        std::env::set_var("ASTER_MODEL", "mock-http-model");
+        std::env::remove_var("ASTER_API_KEY");
+        Self { _lock: lock, prev }
+    }
+}
+impl Drop for RealEnvGuard {
+    fn drop(&mut self) {
+        for (k, v) in &self.prev {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+}
+
+fn audit_tmp(tag: &str) -> std::path::PathBuf {
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let d = std::env::temp_dir().join(format!("aster-audit-{}-{}-{}", tag, std::process::id(), n));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn audit_cfg(mock: bool) -> AuditCfg {
+    AuditCfg {
+        force_mock: mock,
+        record_content: false,
+        specialized: None,
+        checkpoint_dir: None,
+        resume_from: None,
+    }
+}
+
+fn spawn_http(responses: Vec<(u16, String)>) -> (u16, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        for (status, body) in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .ok();
+            let mut buf: Vec<u8> = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                match stream.read(&mut tmp) {
+                    Ok(0) => break,
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                    Err(_) => break,
+                }
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                    let cl = head
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= pos + 4 + cl {
+                        break;
+                    }
+                }
+            }
+            let reason = if status == 200 { "OK" } else { "Error" };
+            let resp = format!(
+                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                status,
+                reason,
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (port, handle)
+}
+
+#[test]
+fn audit_tool_only_workflow_uses_zero_model_calls_budget() {
+    let src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+workflow w(x: Text) -> Json {
+    budget { max_model_calls: 0 }
+    let a = act echo { input: x }
+    return a
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let diags = audit_check(&p);
+    assert!(
+        diags.iter().all(|d| !d.is_error),
+        "{:?}",
+        diags.iter().map(|d| d.render()).collect::<Vec<_>>()
+    );
+    let w = p.workflow(None).unwrap();
+    let g = audit_lower(&p, w);
+    let out = audit_execute(&p, &g, &serde_json::json!({"x": "hi"}), &audit_cfg(true)).unwrap();
+    assert_eq!(
+        out.model_calls, 0,
+        "act must not be charged as a model call"
+    );
+    assert_eq!(out.value.field("echo").unwrap().as_text(), "hi");
+}
+
+#[test]
+fn audit_model_call_budget_counts_escalation() {
+    let mk = |budget: &str| {
+        format!(
+            r#"
+provider small = openai_compatible {{ endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL_SMALL") }}
+provider large = openai_compatible {{ endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }}
+schema Analysis {{ summary: Text confidence: Float[0.0, 1.0] }}
+workflow analyze(input: Text) -> Analysis {{
+    budget {{ max_model_calls: {} }}
+    let result = infer small {{
+        input: input
+        instruction: "Analyze."
+        output: Analysis
+        temperature: 0.0
+        fallback: large
+        min_confidence: 0.99
+    }}
+    verify result {{ assert result.confidence >= 0.0 }}
+    return result
+}}
+"#,
+            budget
+        )
+    };
+    // Primary call is rejected on confidence (0.9 < 0.99) and escalates: 2 real calls.
+    let p = audit_parse(&mk("2")).unwrap();
+    assert!(audit_check(&p).iter().all(|d| !d.is_error));
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let ok = audit_execute(
+        &p,
+        &g,
+        &serde_json::json!({"input": "hello"}),
+        &audit_cfg(true),
+    )
+    .expect("two calls fit max_model_calls=2");
+    assert_eq!(ok.model_calls, 2);
+    assert!(ok.trace.nodes.iter().any(|n| n.escalations >= 1));
+
+    let p1 = audit_parse(&mk("1")).unwrap();
+    let g1 = audit_lower(&p1, p1.workflow(None).unwrap());
+    let err = audit_execute(
+        &p1,
+        &g1,
+        &serde_json::json!({"input": "hello"}),
+        &audit_cfg(true),
+    )
+    .expect_err("escalated call must exceed max_model_calls=1");
+    assert!(err.contains("max_model_calls"), "{}", err);
+}
+
+#[test]
+fn audit_provider_fallback_chain_counts_each_http_attempt() {
+    let src = |budget: i64| {
+        format!(
+            r#"
+provider local = openai_compatible {{ endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }}
+schema T {{ a: Text }}
+workflow w(x: Text) -> T {{
+    budget {{ max_model_calls: {} }}
+    let t = infer local {{ input: x instruction: "Return a." output: T temperature: 0.0 }}
+    verify t {{ assert length(t.a) > 0 }}
+    return t
+}}
+"#,
+            budget
+        )
+    };
+    let ok_content = serde_json::json!({"a": "ok"}).to_string();
+    let ok_body = serde_json::json!({
+        "choices": [{"message": {"role": "assistant", "content": ok_content}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 3}
+    })
+    .to_string();
+    let make_responses = || {
+        vec![
+            (500u16, "grammar failed".to_string()),
+            (500u16, "grammar failed".to_string()),
+            (500u16, "json_object failed".to_string()),
+            (200u16, ok_body.clone()),
+        ]
+    };
+
+    // Chain consumes 4 HTTP attempts: budget 3 must fail, budget 4 must succeed and report 4.
+    let (port, handle) = spawn_http(make_responses());
+    {
+        let _env = RealEnvGuard::new(port);
+        let p = audit_parse(&src(3)).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let err = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+        .expect_err("4 HTTP attempts must exceed max_model_calls=3");
+        assert!(err.contains("max_model_calls=3"), "{}", err);
+    }
+    handle.join().unwrap();
+
+    let (port2, handle2) = spawn_http(make_responses());
+    {
+        let _env = RealEnvGuard::new(port2);
+        let p = audit_parse(&src(4)).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let out = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+        .expect("4 HTTP attempts fit max_model_calls=4");
+        assert_eq!(out.model_calls, 4);
+        assert_eq!(out.prompt_tokens, Some(10));
+        assert_eq!(out.value.field("a").unwrap().as_text(), "ok");
+    }
+    handle2.join().unwrap();
+}
+
+#[test]
+fn audit_workflow_timeout_bounds_inflight_provider_call() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut tmp = [0u8; 1024];
+            let _ = stream.read(&mut tmp);
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+    });
+    let _env = RealEnvGuard::new(port);
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { timeout: 300ms }
+    let t = infer local { input: x instruction: "Return a." output: T temperature: 0.0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let t0 = std::time::Instant::now();
+    let err = audit_execute(
+        &p,
+        &g,
+        &serde_json::json!({"x": "hello"}),
+        &audit_cfg(false),
+    )
+    .expect_err("slow provider must hit workflow timeout");
+    let elapsed = t0.elapsed();
+    assert!(
+        err.contains("timeout"),
+        "expected timeout error, got: {}",
+        err
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(1800),
+        "in-flight call was not bounded by workflow timeout: {:?}",
+        elapsed
+    );
+}
+
+#[test]
+fn audit_max_input_tokens_is_enforced() {
+    let src = |limit: i64| {
+        format!(
+            r#"
+provider p = openai_compatible {{ endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }}
+schema T {{ a: Text }}
+workflow w(x: Text) -> T {{
+    budget {{ max_input_tokens: {} }}
+    let t = infer p {{ input: x instruction: "i" output: T }}
+    verify t {{ assert length(t.a) > 0 }}
+    return t
+}}
+"#,
+            limit
+        )
+    };
+    let p = audit_parse(&src(1)).unwrap();
+    assert!(audit_check(&p).iter().all(|d| !d.is_error));
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let err = audit_execute(
+        &p,
+        &g,
+        &serde_json::json!({"x": "hello world hello"}),
+        &audit_cfg(true),
+    )
+    .expect_err("mock prompt tokens exceed max_input_tokens=1");
+    assert!(err.contains("max_input_tokens=1"), "{}", err);
+
+    let p_ok = audit_parse(&src(100)).unwrap();
+    let g_ok = audit_lower(&p_ok, p_ok.workflow(None).unwrap());
+    assert!(audit_execute(
+        &p_ok,
+        &g_ok,
+        &serde_json::json!({"x": "hello world hello"}),
+        &audit_cfg(true)
+    )
+    .is_ok());
+}
+
+#[test]
+fn audit_checkpoint_is_bound_to_graph_and_write_errors_surface() {
+    let dir = audit_tmp("ckpt");
+    let src_a = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let t = infer p { input: x instruction: "A" output: T }
+    verify t { assert count_words(t.a) >= 1 }
+    return t
+}
+"#;
+    let src_b = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text b: Int }
+workflow w(x: Text) -> T {
+    let t = infer p { input: x instruction: "COMPLETELY DIFFERENT" output: T }
+    verify t { assert count_words(t.a) >= 1 }
+    return t
+}
+"#;
+    let input = serde_json::json!({"x": "hello world"});
+    let cpdir = dir.join("cp");
+    let pa = audit_parse(src_a).unwrap();
+    let ga = audit_lower(&pa, pa.workflow(None).unwrap());
+    let mut cfg = audit_cfg(true);
+    cfg.checkpoint_dir = Some(cpdir.clone());
+    let out = audit_execute(&pa, &ga, &input, &cfg).unwrap();
+    assert_eq!(out.model_calls, 1);
+    let cp = std::fs::read_dir(&cpdir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().map(|x| x == "json").unwrap_or(false))
+        .expect("checkpoint file written");
+
+    // Same workflow + input resumes without re-running the infer.
+    let mut resume_same = audit_cfg(true);
+    resume_same.resume_from = Some(cp.clone());
+    let resumed = audit_execute(&pa, &ga, &input, &resume_same).unwrap();
+    assert_eq!(resumed.model_calls, 0);
+    assert_eq!(resumed.value.field("a").unwrap().as_text(), "hello world");
+
+    // Different program graph with same input must be rejected, not silently reused.
+    let pb = audit_parse(src_b).unwrap();
+    let gb = audit_lower(&pb, pb.workflow(None).unwrap());
+    let mut resume_bad = audit_cfg(true);
+    resume_bad.resume_from = Some(cp.clone());
+    let err = audit_execute(&pb, &gb, &input, &resume_bad)
+        .expect_err("changed workflow must not resume stale node values");
+    assert!(err.contains("checkpoint"), "{}", err);
+
+    // Checkpoint write failures are surfaced (not swallowed).
+    let blocker = dir.join("not-a-dir");
+    std::fs::write(&blocker, "x").unwrap();
+    let mut broken_cp = audit_cfg(true);
+    broken_cp.checkpoint_dir = Some(blocker.join("cp"));
+    let werr = audit_execute(&pa, &ga, &input, &broken_cp).unwrap_err();
+    assert!(werr.contains("checkpoint"), "{}", werr);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn audit_checker_validates_budgets_min_confidence_and_unverified_returns() {
+    let budget_src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_input_tokens: 0 max_output_tokens: 0 max_concurrency: 0 max_model_calls: 0 }
+    let t = infer p { input: x instruction: "i" output: T max_output_tokens: 0 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let p = audit_parse(budget_src).unwrap();
+    let codes: Vec<String> = audit_check(&p)
+        .into_iter()
+        .filter(|d| d.is_error)
+        .map(|d| d.code)
+        .collect();
+    for want in ["TYPE051", "TYPE052", "TYPE054", "TYPE056"] {
+        assert!(
+            codes.iter().any(|c| c == want),
+            "missing {} in {:?}",
+            want,
+            codes
+        );
+    }
+    assert!(
+        !codes.iter().any(|c| c == "TYPE053"),
+        "max_model_calls: 0 must stay valid"
+    );
+
+    let minconf_src = r#"
+provider p1 = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+provider p2 = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let t = infer p1 { input: x instruction: "i" output: T min_confidence: 0.9 }
+    return t
+}
+"#;
+    let p = audit_parse(minconf_src).unwrap();
+    let codes: Vec<String> = audit_check(&p)
+        .into_iter()
+        .filter(|d| d.is_error)
+        .map(|d| d.code)
+        .collect();
+    assert!(codes.iter().any(|c| c == "TYPE057"), "{:?}", codes);
+    assert!(codes.iter().any(|c| c == "TYPE058"), "{:?}", codes);
+
+    let good_minconf = r#"
+provider p1 = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+provider p2 = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema A { summary: Text confidence: Float[0.0, 1.0] }
+workflow w(x: Text) -> A {
+    let r = infer p1 { input: x instruction: "i" output: A fallback: p2 min_confidence: 0.9 }
+    verify r { assert r.confidence >= 0.0 }
+    return r
+}
+"#;
+    let p = audit_parse(good_minconf).unwrap();
+    let diags = audit_check(&p);
+    assert!(
+        diags.iter().all(|d| !d.is_error),
+        "{:?}",
+        diags.iter().map(|d| d.render()).collect::<Vec<_>>()
+    );
+
+    // Returning a schema field is type-checked by field type (previously rejected as Candidate<T>).
+    let field_src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { priority: Int }
+workflow w(x: Text) -> Int {
+    let t = infer p { input: x instruction: "i" output: T }
+    return t.priority
+}
+"#;
+    let p = audit_parse(field_src).unwrap();
+    let diags = audit_check(&p);
+    assert!(
+        diags.iter().all(|d| !d.is_error),
+        "{:?}",
+        diags.iter().map(|d| d.render()).collect::<Vec<_>>()
+    );
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let out = audit_execute(&p, &g, &serde_json::json!({"x": "hello"}), &audit_cfg(true)).unwrap();
+    // Mock assigns priority 2 to inputs without urgency keywords.
+    assert_eq!(out.value.as_i64(), Some(2));
+
+    // Whole unverified Candidate return stays compatible but warns.
+    let warn_src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let t = infer p { input: x instruction: "i" output: T }
+    return t
+}
+"#;
+    let p = audit_parse(warn_src).unwrap();
+    let diags = audit_check(&p);
+    assert!(diags.iter().all(|d| !d.is_error));
+    assert!(
+        diags.iter().any(|d| d.code == "WARN003"),
+        "{:?}",
+        diags.iter().map(|d| d.render()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn audit_checkpoint_rejects_schema_change_even_with_identical_workflow() {
+    let dir = audit_tmp("ckpt-schema");
+    let src = |schema: &str| {
+        format!(
+            r#"
+provider p = openai_compatible {{ endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }}
+schema T {{ {} }}
+workflow w(x: Text) -> T {{
+    let t = infer p {{ input: x instruction: "A" output: T }}
+    verify t {{ assert count_words(t.a) >= 1 }}
+    return t
+}}
+"#,
+            schema
+        )
+    };
+    let input = serde_json::json!({"x": "hello"});
+    let cpdir = dir.join("cp");
+    let pa = audit_parse(&src("a: Text")).unwrap();
+    let ga = audit_lower(&pa, pa.workflow(None).unwrap());
+    let mut cfg = audit_cfg(true);
+    cfg.checkpoint_dir = Some(cpdir.clone());
+    audit_execute(&pa, &ga, &input, &cfg).unwrap();
+    let cp = std::fs::read_dir(&cpdir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().map(|x| x == "json").unwrap_or(false))
+        .unwrap();
+
+    // The lowered graph is identical (node stores only the schema name), but the
+    // schema contract changed: resuming would inject a value missing `b`.
+    let pb = audit_parse(&src("a: Text b: Text")).unwrap();
+    let gb = audit_lower(&pb, pb.workflow(None).unwrap());
+    assert_eq!(
+        serde_json::to_value(&ga).unwrap(),
+        serde_json::to_value(&gb).unwrap(),
+        "test precondition: graph unchanged"
+    );
+    let mut resume = audit_cfg(true);
+    resume.resume_from = Some(cp.clone());
+    let err = audit_execute(&pb, &gb, &input, &resume)
+        .expect_err("schema change must invalidate checkpoint despite identical graph");
+    assert!(err.contains("checkpoint"), "{}", err);
+
+    // Legacy checkpoints (pre-audit format without graph binding) are rejected.
+    let legacy = dir.join("legacy.json");
+    std::fs::write(
+        &legacy,
+        serde_json::json!({
+            "workflow": "w",
+            "input_hash": aster_lib::trace::hash_value(&input),
+            "completed": {"0": {"a": "stale"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut resume_legacy = audit_cfg(true);
+    resume_legacy.resume_from = Some(legacy);
+    let err = audit_execute(&pa, &ga, &input, &resume_legacy)
+        .expect_err("checkpoint without graph binding must be rejected");
+    assert!(err.contains("graph binding"), "{}", err);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn audit_huge_timeout_is_clamped_and_checker_rejects_it() {
+    let src = r#"
+provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { timeout: 100000000s }
+    let t = infer p { input: x instruction: "i" output: T }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let diags = audit_check(&p);
+    assert!(
+        diags.iter().any(|d| d.is_error && d.code == "TYPE055"),
+        "{:?}",
+        diags.iter().map(|d| d.render()).collect::<Vec<_>>()
+    );
+    // Runtime (unchecked execute) must not panic on Instant overflow.
+    let g = audit_lower(&p, p.workflow(None).unwrap());
+    let out = audit_execute(&p, &g, &serde_json::json!({"x": "hello"}), &audit_cfg(true)).unwrap();
+    assert_eq!(out.value.field("a").unwrap().as_text(), "hello");
+}
+
+#[test]
+fn audit_daemon_rejects_oversized_request_body() {
+    use std::io::{Read, Write};
+    use std::process::Command;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let bin = env!("CARGO_BIN_EXE_aster");
+    let mut child = Command::new(bin)
+        .args(["serve", "--port", &port.to_string(), "--mock"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stream = None;
+    for _ in 0..100 {
+        if let Ok(s) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+            stream = Some(s);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    let mut stream = match stream {
+        Some(s) => s,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("daemon did not start on port {}", port);
+        }
+    };
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .ok();
+    stream
+        .write_all(b"POST /run HTTP/1.1\r\nHost: localhost\r\nContent-Length: 999999999\r\n\r\n")
+        .unwrap();
+    stream.flush().unwrap();
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(resp.contains("413"), "expected 413 response, got: {}", resp);
+    assert!(resp.contains("too large"), "{}", resp);
+}

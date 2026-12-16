@@ -4,8 +4,9 @@ use crate::provider::*;
 use crate::trace::*;
 use crate::value::*;
 use std::collections::{BTreeMap, HashMap};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+#[derive(Debug)]
 pub struct RunOutcome {
     pub value: Value,
     pub trace: RunTrace,
@@ -29,6 +30,36 @@ pub struct RuntimeConfig {
     /// Resume from a checkpoint file (completed nodes are not re-executed —
     /// in particular completed `act` side effects are never repeated).
     pub resume_from: Option<std::path::PathBuf>,
+}
+
+/// Absolute wall-clock deadline for the workflow, carrying the original budget
+/// so errors report `timeout` rather than an arbitrary provider error.
+#[derive(Clone, Copy)]
+struct Deadline {
+    at: Instant,
+    budget_ms: u64,
+}
+impl Deadline {
+    fn new(start: Instant, budget_ms: u64) -> Self {
+        Self {
+            at: start + Duration::from_millis(budget_ms),
+            budget_ms,
+        }
+    }
+    fn remaining(&self) -> Result<Duration, String> {
+        let now = Instant::now();
+        if now >= self.at {
+            Err(format!(
+                "workflow timeout after {}ms budget exceeded",
+                self.budget_ms
+            ))
+        } else {
+            Ok(self.at - now)
+        }
+    }
+    fn expired(&self) -> bool {
+        Instant::now() >= self.at
+    }
 }
 
 fn input_value_for_param(
@@ -105,27 +136,70 @@ pub fn execute(
         }
     }
     let graph: &AirGraph = guarded_graph.as_ref().unwrap_or(graph);
+    // Clamp absurdly large (but finite) timeouts so Instant arithmetic cannot
+    // overflow; 7 days is far beyond any legitimate workflow runtime.
+    const MAX_WORKFLOW_TIMEOUT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
     let timeout_ms: u64 = graph
         .budget
         .timeout_secs
         .map(|s| (s * 1000.0).ceil().max(1.0) as u64)
-        .unwrap_or(120_000);
+        .unwrap_or(120_000)
+        .clamp(1, MAX_WORKFLOW_TIMEOUT_MS);
     let max_concurrency = graph.budget.max_concurrency.unwrap_or(4).max(1);
     let max_model_calls = graph.budget.max_model_calls.unwrap_or(i64::MAX);
+    let max_in_tokens = graph.budget.max_input_tokens.unwrap_or(i64::MAX);
     let max_out_tokens = graph.budget.max_output_tokens.unwrap_or(i64::MAX);
+    let deadline = Deadline::new(start, timeout_ms);
 
     // Durable execution: load checkpoint (completed nodes are skipped on resume,
     // so completed side effects such as `act` are never repeated).
+    // A checkpoint is bound to the exact workflow graph + input: resuming a changed
+    // program with the same input must never inject stale node values.
     let checkpoint_path: Option<std::path::PathBuf> = cfg
         .checkpoint_dir
         .as_ref()
         .map(|d| d.join(format!("{}.json", run_id)));
+    // Bind the checkpoint to the semantic inputs of the run: the lowered graph
+    // (workflow, instructions, node wiring), the schema declarations (field types
+    // are not embedded in the graph) and enum domains. A checkpoint from another
+    // revision with the same input must never inject stale node values.
+    let graph_hash = hash_value(&serde_json::json!({
+        "graph": graph,
+        "schemas": prog.schemas,
+        "enums": prog.enums,
+    }));
     let mut resumed: HashMap<usize, Value> = HashMap::new();
     if let Some(p) = &cfg.resume_from {
         let txt = std::fs::read_to_string(p)
             .map_err(|e| format!("cannot read checkpoint {}: {}", p.display(), e))?;
         let cj: serde_json::Value = serde_json::from_str(&txt)
             .map_err(|e| format!("checkpoint is not valid JSON: {}", e))?;
+        let stored_graph = cj
+            .get("graph_hash")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                format!(
+                    "checkpoint {} is incompatible: missing graph binding (re-run without --resume-from)",
+                    p.display()
+                )
+            })?;
+        if cj.get("workflow").and_then(|v| v.as_str()) != Some(graph.workflow.as_str()) {
+            return Err(format!(
+                "checkpoint workflow mismatch: checkpoint is for '{}' but executing '{}'",
+                cj.get("workflow")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("<unknown>"),
+                graph.workflow
+            ));
+        }
+        if stored_graph != graph_hash
+            || cj.get("node_count").and_then(|v| v.as_u64()) != Some(graph.nodes.len() as u64)
+        {
+            return Err(format!(
+                "checkpoint workflow graph mismatch: checkpoint was created for a different program revision ({})",
+                p.display()
+            ));
+        }
         let want_hash = hash_value(input_json);
         if cj.get("input_hash").and_then(|v| v.as_str()) != Some(want_hash.as_str()) {
             return Err(
@@ -133,29 +207,53 @@ pub fn execute(
                     .to_string(),
             );
         }
-        if let Some(obj) = cj.get("completed").and_then(|v| v.as_object()) {
+        if let Some(comp) = cj.get("completed") {
+            let obj = comp.as_object().ok_or_else(|| {
+                "checkpoint is malformed: 'completed' must be an object".to_string()
+            })?;
             for (k, v) in obj {
-                if let Ok(id) = k.parse::<usize>() {
-                    resumed.insert(id, Value::from_json(v));
+                let id = k.parse::<usize>().map_err(|_| {
+                    format!("checkpoint is malformed: invalid completed node id '{}'", k)
+                })?;
+                if id >= graph.nodes.len() {
+                    return Err(format!(
+                        "checkpoint is inconsistent: completed node {} does not exist in graph with {} nodes",
+                        id,
+                        graph.nodes.len()
+                    ));
                 }
+                resumed.insert(id, Value::from_json(v));
             }
         }
     }
-    let write_checkpoint = |path: &std::path::Path, values: &HashMap<usize, Value>| {
-        let mut completed = serde_json::Map::new();
-        for (id, v) in values {
-            completed.insert(id.to_string(), v.to_json());
-        }
-        let cj = serde_json::json!({
-            "workflow": graph.workflow,
-            "input_hash": hash_value(input_json),
-            "completed": completed,
-        });
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(path, serde_json::to_string_pretty(&cj).unwrap_or_default());
-    };
+    let write_checkpoint =
+        |path: &std::path::Path, values: &HashMap<usize, Value>| -> Result<(), String> {
+            let mut completed = serde_json::Map::new();
+            for (id, v) in values {
+                completed.insert(id.to_string(), v.to_json());
+            }
+            let cj = serde_json::json!({
+                "format": 2,
+                "workflow": graph.workflow,
+                "graph_hash": graph_hash,
+                "node_count": graph.nodes.len(),
+                "input_hash": hash_value(input_json),
+                "completed": completed,
+            });
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    format!(
+                        "cannot create checkpoint directory {}: {}",
+                        parent.display(),
+                        e
+                    )
+                })?;
+            }
+            let text = serde_json::to_string_pretty(&cj)
+                .map_err(|e| format!("cannot serialize checkpoint: {}", e))?;
+            std::fs::write(path, text)
+                .map_err(|e| format!("cannot write checkpoint {}: {}", path.display(), e))
+        };
 
     let mut env: BTreeMap<String, Value> = BTreeMap::new();
     let mut node_values: HashMap<usize, Value> = HashMap::new();
@@ -175,11 +273,11 @@ pub fn execute(
     let mut failed: Option<String> = None;
 
     'outer: for level in &levels {
-        if start.elapsed().as_millis() as u64 > timeout_ms {
-            failed = Some(format!(
-                "workflow timeout after {}ms budget exceeded",
-                timeout_ms
-            ));
+        if failed.is_some() {
+            break;
+        }
+        if let Err(e) = deadline.remaining() {
+            failed = Some(e);
             break;
         }
         // Partition level: pure compute nodes run inline; infer/decide/act parallelized in chunks.
@@ -245,27 +343,40 @@ pub fn execute(
                 }
                 NodeKind::LearnedInfer => {
                     let t0 = Instant::now();
+                    let remaining_calls = max_model_calls.saturating_sub(model_calls);
                     let (v, used_fallback, lpt, lct, prof) = execute_learned(
                         node,
                         &env,
                         prog,
                         cfg.force_mock,
                         graph.budget.max_output_tokens,
+                        deadline,
+                        max_model_calls,
+                        remaining_calls,
                     )?;
                     if used_fallback {
-                        if model_calls + 1 > max_model_calls {
+                        let used = prof.as_ref().map(|p| p.model_calls).unwrap_or(0);
+                        model_calls += used;
+                        if model_calls > max_model_calls {
                             failed = Some(format!(
-                                "budget exceeded: max_model_calls={} would be exceeded",
-                                max_model_calls
+                                "budget exceeded: max_model_calls={} exceeded (used {})",
+                                max_model_calls, model_calls
                             ));
                             break 'outer;
                         }
-                        model_calls += 1;
                         if let Some(x) = lpt {
                             prompt_tokens = Some(prompt_tokens.unwrap_or(0) + x);
                         }
                         if let Some(x) = lct {
                             completion_tokens = Some(completion_tokens.unwrap_or(0) + x);
+                        }
+                        if prompt_tokens.unwrap_or(0) > max_in_tokens {
+                            failed = Some(format!(
+                                "budget exceeded: max_input_tokens={} exceeded (used {})",
+                                max_in_tokens,
+                                prompt_tokens.unwrap_or(0)
+                            ));
+                            break 'outer;
                         }
                         if completion_tokens.unwrap_or(0) > max_out_tokens {
                             failed = Some(format!(
@@ -399,7 +510,7 @@ pub fn execute(
         }
         // Execute heavy nodes concurrently in bounded chunks
         if !heavy.is_empty() {
-            if model_calls + heavy.len() as i64 > max_model_calls {
+            if model_calls + heavy_required(&graph.nodes, &heavy) > max_model_calls {
                 failed = Some(format!(
                     "budget exceeded: max_model_calls={} would be exceeded",
                     max_model_calls
@@ -428,23 +539,22 @@ pub fn execute(
             }
             let chunk_size = max_concurrency.max(1).min(governor_limit());
             for chunk in heavy.chunks(chunk_size) {
-                if start.elapsed().as_millis() as u64 > timeout_ms {
-                    failed = Some(format!(
-                        "workflow timeout after {}ms budget exceeded",
-                        timeout_ms
-                    ));
-                    break;
+                if let Err(e) = deadline.remaining() {
+                    failed = Some(e);
+                    break 'outer;
                 }
-                if model_calls + chunk.len() as i64 > max_model_calls {
+                let required = heavy_required(&graph.nodes, chunk);
+                if model_calls + required > max_model_calls {
                     failed = Some(format!(
                         "budget exceeded: max_model_calls={} would be exceeded",
                         max_model_calls
                     ));
-                    break;
+                    break 'outer;
                 }
                 if first_heavy_ms.is_none() {
                     first_heavy_ms = Some(start.elapsed().as_secs_f64() * 1000.0);
                 }
+                let chunk_deadline = deadline;
                 let results: Vec<(
                     usize,
                     Result<(Value, Option<i64>, Option<i64>, NodeProfile, f64), String>,
@@ -464,6 +574,7 @@ pub fn execute(
                                     &prog_clone,
                                     cfg.force_mock,
                                     graph.budget.max_output_tokens,
+                                    chunk_deadline,
                                 );
                                 (r, t0.elapsed().as_secs_f64() * 1000.0)
                             }),
@@ -482,14 +593,36 @@ pub fn execute(
                     let node = &graph.nodes[nid];
                     match res {
                         Ok((v, pt, ct, prof, dur)) => {
+                            if deadline.expired() {
+                                failed = Some(format!(
+                                    "workflow timeout after {}ms budget exceeded",
+                                    timeout_ms
+                                ));
+                                break 'outer;
+                            }
                             governor_observe(dur);
                             total_repair_attempts += prof.repair_attempts;
-                            model_calls += 1;
+                            model_calls += prof.model_calls;
+                            if model_calls > max_model_calls {
+                                failed = Some(format!(
+                                    "budget exceeded: max_model_calls={} exceeded (used {})",
+                                    max_model_calls, model_calls
+                                ));
+                                break 'outer;
+                            }
                             if let Some(x) = pt {
                                 prompt_tokens = Some(prompt_tokens.unwrap_or(0) + x);
                             }
                             if let Some(x) = ct {
                                 completion_tokens = Some(completion_tokens.unwrap_or(0) + x);
+                            }
+                            if prompt_tokens.unwrap_or(0) > max_in_tokens {
+                                failed = Some(format!(
+                                    "budget exceeded: max_input_tokens={} exceeded (used {})",
+                                    max_in_tokens,
+                                    prompt_tokens.unwrap_or(0)
+                                ));
+                                break 'outer;
                             }
                             if completion_tokens.unwrap_or(0) > max_out_tokens {
                                 failed = Some(format!(
@@ -510,7 +643,11 @@ pub fn execute(
                             }
                         }
                         Err(e) => {
-                            failed = Some(e);
+                            failed = Some(if deadline.expired() {
+                                format!("workflow timeout after {}ms budget exceeded", timeout_ms)
+                            } else {
+                                e
+                            });
                             break 'outer;
                         }
                     }
@@ -524,7 +661,10 @@ pub fn execute(
                             .iter()
                             .any(|&cid| graph.nodes[cid].kind == NodeKind::ToolCall)
                         {
-                            write_checkpoint(cp, &node_values);
+                            if let Err(e) = write_checkpoint(cp, &node_values) {
+                                failed = Some(e);
+                                break 'outer;
+                            }
                         }
                     }
                 }
@@ -532,11 +672,13 @@ pub fn execute(
         }
         if failed.is_none() {
             if let Some(cp) = &checkpoint_path {
-                write_checkpoint(cp, &node_values);
+                if let Err(e) = write_checkpoint(cp, &node_values) {
+                    failed = Some(e);
+                }
             }
         }
-        if start.elapsed().as_millis() as u64 > timeout_ms {
-            failed = Some("workflow timeout exceeded".into());
+        if let Err(e) = deadline.remaining() {
+            failed = Some(e);
             break;
         }
     }
@@ -735,6 +877,8 @@ pub struct NodeProfile {
     pub prompt_version: Option<String>,
     pub schema_version: Option<String>,
     pub schema_valid: Option<bool>,
+    /// Actual provider calls consumed by this node (repairs + escalation + provider fallback chain).
+    pub model_calls: i64,
 }
 
 /// Degenerate-output detector: tiny models sometimes emit schema-typed placeholder
@@ -841,12 +985,16 @@ pub fn tokenize_words(text: &str) -> std::collections::BTreeSet<String> {
 /// deterministically; fall back to the original provider call when the rules
 /// do not confidently apply (no match, ambiguity, or schema-invalid output).
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn execute_learned(
     node: &Node,
     env: &BTreeMap<String, Value>,
     prog: &Program,
     force_mock: bool,
     budget_max_out: Option<i64>,
+    deadline: Deadline,
+    max_model_calls: i64,
+    remaining_calls: i64,
 ) -> Result<(Value, bool, Option<i64>, Option<i64>, Option<NodeProfile>), String> {
     let rules = node
         .learned_rules
@@ -967,10 +1115,30 @@ fn execute_learned(
     }
     // Fallback: original provider inference (same node, kind flipped to Infer).
     // Per-node max_output_tokens is carried on the node and honored by execute_heavy.
+    if remaining_calls <= 0 {
+        return Err(format!(
+            "budget exceeded: max_model_calls={} would be exceeded",
+            max_model_calls
+        ));
+    }
+    deadline.remaining()?;
     let mut fallback_node = node.clone();
     fallback_node.kind = NodeKind::Infer;
-    let (v, pt, ct, prof) = execute_heavy(&fallback_node, env, prog, force_mock, budget_max_out)?;
+    let (v, pt, ct, prof) = execute_heavy(
+        &fallback_node,
+        env,
+        prog,
+        force_mock,
+        budget_max_out,
+        deadline,
+    )?;
     Ok((v, true, pt, ct, Some(prof)))
+}
+
+fn heavy_required(nodes: &[Node], ids: &[usize]) -> i64 {
+    ids.iter()
+        .filter(|&&nid| matches!(nodes[nid].kind, NodeKind::Infer | NodeKind::Decide))
+        .count() as i64
 }
 
 #[allow(clippy::type_complexity)]
@@ -980,7 +1148,9 @@ fn execute_heavy(
     prog: &Program,
     force_mock: bool,
     budget_max_out: Option<i64>,
+    deadline: Deadline,
 ) -> Result<(Value, Option<i64>, Option<i64>, NodeProfile), String> {
+    deadline.remaining()?;
     match node.kind {
         NodeKind::Infer => {
             // Model routing/cascade: primary provider first; on validation failure (after
@@ -1004,6 +1174,10 @@ fn execute_heavy(
             }
             let mut escalations: i64 = 0;
             let mut last_err = String::new();
+            // Actual provider calls consumed across all providers/attempts (repairs,
+            // escalations and each provider's own fallback chain), for budget accounting.
+            let mut total_calls: i64 = 0;
+            let mut total_repairs: i64 = 0;
             for (pi, pname) in provider_names.iter().enumerate() {
                 let provider = build_provider(prog, pname, force_mock);
                 // Exact inference cache (opt-in): key covers provider/model, instruction,
@@ -1028,13 +1202,16 @@ fn execute_heavy(
                 let mut cur_instruction = instruction.clone();
                 let mut validation_ms = 0.0f64;
                 let mut accepted: Option<(Value, Option<i64>, Option<i64>, NodeProfile)> = None;
+                let mut attempts_made: i64 = 0;
                 for attempt in 0..max_attempts {
+                    let remaining = deadline.remaining()?;
                     let c = match provider.complete_structured(
                         &cur_instruction,
                         &input_val,
                         schema,
                         temp,
                         call_max_out,
+                        Some(remaining),
                     ) {
                         Ok(c) => c,
                         Err(e) => {
@@ -1042,13 +1219,15 @@ fn execute_heavy(
                             break;
                         }
                     };
+                    attempts_made += 1;
+                    total_calls += c.model_calls;
                     let prof = NodeProfile {
                         prompt_ms: c.prompt_ms,
                         schema_ms: c.schema_ms,
                         ttft_ms: c.ttft_ms,
                         gen_ms: c.gen_ms,
                         validation_ms,
-                        repair_attempts: attempt,
+                        repair_attempts: total_repairs + attempt,
                         escalations,
                         cache_hit: false,
                         model_id: Some(provider.name().to_string()),
@@ -1057,6 +1236,7 @@ fn execute_heavy(
                             hash_value(&crate::provider::field_schema_jsons(sc, &prog.enum_map()))
                         }),
                         schema_valid: None,
+                        model_calls: total_calls,
                     };
                     match schema {
                         Some(sc) => {
@@ -1111,6 +1291,7 @@ fn execute_heavy(
                     }
                     return Ok((v, pt, ct, prof));
                 }
+                total_repairs += attempts_made.saturating_sub(1);
                 if pi + 1 < provider_names.len() {
                     escalations += 1;
                 } else {
@@ -1127,8 +1308,9 @@ fn execute_heavy(
             let provider = build_provider(prog, &provider_name, force_mock);
             let input_expr = node.input_expr.clone().ok_or("decide node missing input")?;
             let input_val = eval_expr(&input_expr, env)?;
+            let remaining = deadline.remaining()?;
             let c = provider
-                .complete_choice(&input_val, &node.choices)
+                .complete_choice(&input_val, &node.choices, Some(remaining))
                 .map_err(|e| format!("decide failed: {}", e))?;
             let prof = NodeProfile {
                 prompt_ms: c.prompt_ms,
@@ -1143,6 +1325,7 @@ fn execute_heavy(
                 prompt_version: None,
                 schema_version: None,
                 schema_valid: None,
+                model_calls: c.model_calls,
             };
             // A decide output outside the declared choices is an error, never a silent
             // coercion to the first choice (that would corrupt control flow).

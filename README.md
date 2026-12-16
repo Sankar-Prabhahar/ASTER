@@ -1,4 +1,4 @@
-# ASTER — Cognitive JIT v0.1
+# ASTER - a typed, effect-aware AI workflow language (v0.6)
 
 ASTER (AI Systems, Tooling, Execution and Runtime) is an AI-native typed workflow
 language with a compiler, DAG runtime, structured tracing, and a guarded
@@ -72,13 +72,13 @@ for a real model when real mode is requested.
 | `aster doctor` | environment diagnostics (credentials redacted) |
 | `aster serve [--port 8787] [--mock]` | persistent daemon: compiled-program cache, no per-run spawn, HTTP `/run` + `/health` |
 
-## v0.1 scope (honest)
+## v0.6 scope (honest)
 
 Implemented: lexer/parser/formatter, strong static checking (unknown fields,
 undefined vars, return types, duplicate defs, unknown builtins), effect system
 (Pure/Inference/IO/ToolCall/StateMutation/Random/Network), typed AIR DAG with
 DOT/Mermaid export, dependency-aware parallel scheduler (bounded threads),
-budgets (timeout, model calls, output tokens), structured-output validation
+budgets (timeout, model calls, input/output tokens), structured-output validation
 with one bounded repair, mock + OpenAI-compatible providers, SQLite traces
 (content-hashed, never raw prompts by default), static optimizer (constant
 folding, CSE for pure compute, DCE analysis), Cognitive JIT (≥2-trace evidence,
@@ -98,7 +98,8 @@ OpenAI-compatible endpoint; see `docs/BENCHMARKS.md` for accuracy/latency
 numbers and a documented llama.cpp dev-build grammar bug ASTER works around).
 
 See `docs/` for LANGUAGE, ARCHITECTURE, COMPILER, RUNTIME, COGNITIVE_JIT,
-SECURITY, BENCHMARKS, RESEARCH.
+SECURITY, BENCHMARKS, RESEARCH, and the December 2026 correctness/security
+[audit](docs/AUDIT.md).
 
 ## Correctness before speed
 

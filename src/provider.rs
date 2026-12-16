@@ -15,6 +15,9 @@ pub struct Completion {
     pub schema_ms: f64,
     pub ttft_ms: f64,
     pub gen_ms: f64,
+    /// Number of provider HTTP attempts this completion actually consumed
+    /// (includes provider fallback chain, repair retries, escalation).
+    pub model_calls: i64,
 }
 impl Completion {
     pub fn new(value: AValue, pt: Option<i64>, ct: Option<i64>, raw: String) -> Self {
@@ -27,15 +30,17 @@ impl Completion {
             schema_ms: 0.0,
             ttft_ms: 0.0,
             gen_ms: 0.0,
+            model_calls: 1,
         }
     }
 }
 
-/// (content, prompt_tokens, completion_tokens, ttft_ms, gen_ms)
-pub type RawCompletion = (String, Option<i64>, Option<i64>, f64, f64);
+/// (content, prompt_tokens, completion_tokens, ttft_ms, gen_ms, http_calls)
+pub type RawCompletion = (String, Option<i64>, Option<i64>, f64, f64, i64);
 
 pub trait ModelProvider: Send + Sync {
     fn name(&self) -> &str;
+    #[allow(clippy::too_many_arguments)]
     fn complete_structured(
         &self,
         instruction: &str,
@@ -43,8 +48,15 @@ pub trait ModelProvider: Send + Sync {
         schema: Option<&SchemaDecl>,
         temperature: f64,
         max_output_tokens: Option<i64>,
+        // Remaining wall-clock allowance for this call (None = provider default).
+        timeout: Option<std::time::Duration>,
     ) -> Result<Completion, String>;
-    fn complete_choice(&self, input: &AValue, choices: &[String]) -> Result<Completion, String>;
+    fn complete_choice(
+        &self,
+        input: &AValue,
+        choices: &[String],
+        timeout: Option<std::time::Duration>,
+    ) -> Result<Completion, String>;
     fn capabilities(&self) -> Json {
         json!({"structured_output": true, "streaming": false, "prefix_cache": false})
     }
@@ -217,6 +229,7 @@ impl ModelProvider for MockProvider {
         schema: Option<&SchemaDecl>,
         _temperature: f64,
         _max_output_tokens: Option<i64>,
+        _timeout: Option<std::time::Duration>,
     ) -> Result<Completion, String> {
         let input_text = input.as_text();
         let val = match schema {
@@ -250,7 +263,12 @@ impl ModelProvider for MockProvider {
             raw,
         ))
     }
-    fn complete_choice(&self, input: &AValue, choices: &[String]) -> Result<Completion, String> {
+    fn complete_choice(
+        &self,
+        input: &AValue,
+        choices: &[String],
+        _timeout: Option<std::time::Duration>,
+    ) -> Result<Completion, String> {
         let text = input.as_text().to_lowercase();
         let mut best = choices.first().cloned().unwrap_or_default();
         for c in choices {
@@ -314,11 +332,19 @@ impl OpenAiProvider {
     }
     /// Returns (parsed JSON, ttft_ms, total_ms). Streams the body so TTFT
     /// (time to first response byte) can be measured separately from generation.
-    fn call(&self, body: Json) -> Result<(Json, f64, f64), String> {
+    fn call(
+        &self,
+        body: Json,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<(Json, f64, f64), String> {
         use std::io::Read;
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(self.timeout_secs.max(1)))
-            .build();
+        // Caller passes the remaining workflow deadline; fall back to the fixed
+        // provider default (180s) when no budget was supplied. Clamp to >=1ms so a
+        // near-expired budget fails fast instead of becoming an unbounded wait.
+        let dur = timeout
+            .unwrap_or_else(|| std::time::Duration::from_secs(self.timeout_secs.max(1)))
+            .max(std::time::Duration::from_millis(1));
+        let agent = ureq::AgentBuilder::new().timeout(dur).build();
         let mut req = agent
             .post(&self.endpoint_url())
             .set("Content-Type", "application/json");
@@ -364,6 +390,7 @@ impl OpenAiProvider {
         temperature: f64,
         max_output_tokens: Option<i64>,
         json_mode: bool,
+        timeout: Option<std::time::Duration>,
     ) -> Result<RawCompletion, String> {
         self.complete_raw_mode(
             system,
@@ -373,6 +400,7 @@ impl OpenAiProvider {
             if json_mode { 1 } else { 0 },
             None,
             None,
+            timeout,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -385,6 +413,7 @@ impl OpenAiProvider {
         mode: u8,
         schema: Option<&Json>,
         schema_name: Option<&str>,
+        timeout: Option<std::time::Duration>,
     ) -> Result<RawCompletion, String> {
         // mode: 0=plain, 1=json_object, 2=json_schema (grammar-constrained where supported)
         let mut body = json!({
@@ -421,7 +450,7 @@ impl OpenAiProvider {
         if local || rp_env.is_some() {
             body["repeat_penalty"] = json!(rp_env.unwrap_or(1.1));
         }
-        let (resp, ttft_ms, total_ms) = self.call(body)?;
+        let (resp, ttft_ms, total_ms) = self.call(body, timeout)?;
         let content = resp
             .get("choices")
             .and_then(|c| c.get(0))
@@ -442,7 +471,7 @@ impl OpenAiProvider {
         let ct = usage
             .and_then(|u| u.get("completion_tokens"))
             .and_then(|v| v.as_i64());
-        Ok((content, pt, ct, ttft_ms, (total_ms - ttft_ms).max(0.0)))
+        Ok((content, pt, ct, ttft_ms, (total_ms - ttft_ms).max(0.0), 1))
     }
 }
 impl ModelProvider for OpenAiProvider {
@@ -459,6 +488,7 @@ impl ModelProvider for OpenAiProvider {
         schema: Option<&SchemaDecl>,
         temperature: f64,
         max_output_tokens: Option<i64>,
+        timeout: Option<std::time::Duration>,
     ) -> Result<Completion, String> {
         // Embed the target JSON schema in the prompt: `response_format: json_object`
         // alone does NOT tell the model which keys to produce (works on some hosted
@@ -490,38 +520,56 @@ impl ModelProvider for OpenAiProvider {
         // fall back to json_object, then plain prompting, if the backend rejects it.
         let sname = schema.map(|sc| sc.name.clone());
         let eff_max = max_output_tokens.or(Some(512));
-        let attempt = match &sj {
-            Some(s) => self
-                .complete_raw_mode(
-                    &system,
-                    &user,
-                    temperature,
-                    eff_max,
-                    2,
-                    Some(s),
-                    sname.as_deref(),
-                )
-                // llama.cpp dev builds intermittently 500 on grammar requests after
-                // KV-prefix reuse; a second grammar attempt often lands on a clean slot.
-                .or_else(|_| {
-                    self.complete_raw_mode(
+        let started = std::time::Instant::now();
+        let mut calls: i64 = 0;
+        let attempt: Result<RawCompletion, String> = match &sj {
+            Some(s) => {
+                // Fallback chain: grammar json_schema (2 tries) -> json_object -> plain (hard cap 128).
+                // Each attempted HTTP request is counted in `model_calls`; the total chain is
+                // bounded by the caller's remaining timeout, not 4x that timeout.
+                let mut last_err = String::from("no provider attempt made");
+                let mut ok: Option<RawCompletion> = None;
+                for (mode, cap) in [
+                    (2u8, eff_max),
+                    (2u8, eff_max),
+                    (1u8, eff_max),
+                    (0u8, Some(128)),
+                ] {
+                    let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
+                    if remaining == Some(std::time::Duration::ZERO) {
+                        last_err =
+                            "provider call timed out (workflow timeout budget exhausted)".into();
+                        break;
+                    }
+                    calls += 1;
+                    match self.complete_raw_mode(
                         &system,
                         &user,
                         temperature,
-                        eff_max,
-                        2,
-                        Some(s),
-                        sname.as_deref(),
-                    )
-                })
-                .or_else(|_| {
-                    self.complete_raw_mode(&system, &user, temperature, eff_max, 1, None, None)
-                })
-                // Plain prompting is the last resort: tiny models often degenerate, so cap tokens hard.
-                .or_else(|_| self.complete_raw(&system, &user, temperature, Some(128), false)),
-            None => self.complete_raw(&system, &user, temperature, eff_max, true),
+                        cap,
+                        mode,
+                        if mode == 2 { Some(s) } else { None },
+                        if mode == 2 { sname.as_deref() } else { None },
+                        remaining,
+                    ) {
+                        Ok(r) => {
+                            ok = Some(r);
+                            break;
+                        }
+                        Err(e) => last_err = e,
+                    }
+                }
+                match ok {
+                    Some(r) => Ok(r),
+                    None => Err(last_err),
+                }
+            }
+            None => {
+                calls += 1;
+                self.complete_raw(&system, &user, temperature, eff_max, true, timeout)
+            }
         };
-        let (content, pt, ct, ttft_ms, gen_ms) = attempt?;
+        let (content, pt, ct, ttft_ms, gen_ms, _) = attempt?;
         let parsed = extract_json(&content)
             .map_err(|e| format!("{} (raw: {})", e, truncate(&content, 300)))?;
         Ok(Completion {
@@ -533,16 +581,22 @@ impl ModelProvider for OpenAiProvider {
             schema_ms,
             ttft_ms,
             gen_ms,
+            model_calls: calls,
         })
     }
-    fn complete_choice(&self, input: &AValue, choices: &[String]) -> Result<Completion, String> {
+    fn complete_choice(
+        &self,
+        input: &AValue,
+        choices: &[String],
+        timeout: Option<std::time::Duration>,
+    ) -> Result<Completion, String> {
         let system = format!("Choose exactly one of these options and reply with ONLY that exact option text, nothing else: {}", choices.join(", "));
         let user = match input {
             AValue::Text(s) => s.clone(),
             other => other.to_json().to_string(),
         };
-        let (content, pt, ct, ttft_ms, gen_ms) =
-            self.complete_raw(&system, &user, 0.0, Some(64), false)?;
+        let (content, pt, ct, ttft_ms, gen_ms, calls) =
+            self.complete_raw(&system, &user, 0.0, Some(64), false, timeout)?;
         let txt = content.trim().trim_matches('"').trim().to_string();
         let chosen = choices
             .iter()
@@ -564,6 +618,7 @@ impl ModelProvider for OpenAiProvider {
             schema_ms: 0.0,
             ttft_ms,
             gen_ms,
+            model_calls: calls,
         })
     }
 }
@@ -572,20 +627,40 @@ impl ModelProvider for OpenAiProvider {
 /// surrounding prose, returning the first balanced JSON value if possible.
 pub fn extract_json(content: &str) -> Result<Json, String> {
     let trimmed = content.trim().trim_start_matches('\u{feff}').trim();
-    let unfenced = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```"))
-        .map(|s| s.trim_end_matches('`').trim())
-        .unwrap_or(trimmed);
+    let unfenced = if let Some(rest) = trimmed.strip_prefix("```") {
+        let rest = rest
+            .strip_prefix("json")
+            .or_else(|| rest.strip_prefix("JSON"))
+            .unwrap_or(rest);
+        rest.trim().trim_end_matches('`').trim()
+    } else {
+        trimmed
+    };
     if let Ok(v) = serde_json::from_str::<Json>(unfenced) {
         return Ok(v);
     }
-    // find first { or [ and try progressively shorter slices from the matching end
+    // Find the first { or [ and parse the first JSON value beginning there. Never
+    // slice at arbitrary byte offsets: multi-byte UTF-8 in trailing prose made the
+    // old byte-by-byte slice loop panic.
     if let Some(start) = unfenced.find(['{', '[']) {
-        for end in (start + 1..=unfenced.len()).rev() {
+        let mut stream = serde_json::Deserializer::from_str(&unfenced[start..]).into_iter::<Json>();
+        if let Some(Ok(v)) = stream.next() {
+            return Ok(v);
+        }
+        // Fallback for malformed trailing garbage the streaming parser rejects:
+        // trim from the end, staying on UTF-8 char boundaries.
+        let mut end = unfenced.len();
+        while end > start {
+            while end > start && !unfenced.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end <= start {
+                break;
+            }
             if let Ok(v) = serde_json::from_str::<Json>(&unfenced[start..end]) {
                 return Ok(v);
             }
+            end -= 1;
         }
     }
     Err("model output is not valid JSON".to_string())
@@ -769,4 +844,24 @@ pub fn build_provider(
 
 pub fn fields_map(m: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     m.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_json_is_utf8_safe_and_handles_prose_and_fences() {
+        // Regression: trailing multi-byte char used to panic in a byte-indexed slice loop.
+        assert_eq!(extract_json("{\"a\":1} 中").unwrap()["a"], 1);
+        assert_eq!(extract_json("prefix {\"a\":1} 中文后缀").unwrap()["a"], 1);
+        assert_eq!(extract_json("{\"a\":1} }}").unwrap()["a"], 1);
+        assert_eq!(
+            extract_json("```json\n{\"a\":\"中\"}\n```").unwrap()["a"],
+            "中"
+        );
+        assert_eq!(extract_json("```\n{\"a\":2}\n```\nnote").unwrap()["a"], 2);
+        assert!(extract_json("not json 中文").is_err());
+        assert!(extract_json("{\"a\": 中}").is_err());
+    }
 }

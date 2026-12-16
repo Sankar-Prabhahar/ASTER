@@ -37,7 +37,7 @@ passed, success rates, fallback rate, and mismatch notes. Artifact:
 
 `N = C_compile / (C_baseline − C_optimized)`, reported only when denominator > 0.
 
-## Known limitations (v0.1)
+## Known limitations (v0.6)
 
 Structural alignment is by node identity/label within one workflowid, not
 cross-workflow graph isomorphism. Parameter mapping is inferred from varying

@@ -1,4 +1,4 @@
-# ASTER Architecture v0.1
+# ASTER Architecture (v0.6)
 
 Two compilation paths over one typed IR (AIR):
 
@@ -22,7 +22,7 @@ Modules (`src/`): `ast` (program types + formatter), `lexer`, `parser`,
 `runtime` (DAG scheduler, budgets, verify, tracing hooks), `trace` (SQLite +
 JSONL), `jit` (analysis, guards, break-even), `main` (clap CLI).
 
-Why one crate in v0.1: the blueprint's 15-crate split is the long-term layout;
+Why one crate today: the blueprint's 15-crate split is the long-term layout;
 a single crate with strict module boundaries compiles fast, tests fast, and
 keeps dependency direction obvious (frontend → IR → runtime/jit). Splitting
 into workspace crates is mechanical once interfaces stabilize.

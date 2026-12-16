@@ -1634,7 +1634,11 @@ fn serve(port: u16, mock_default: bool) -> Result<u8> {
 
 fn respond(stream: &mut TcpStream, status: u16, body: &serde_json::Value) -> std::io::Result<()> {
     let text = body.to_string();
-    let reason = if status == 200 { "OK" } else { "Bad Request" };
+    let reason = match status {
+        200 => "OK",
+        413 => "Payload Too Large",
+        _ => "Bad Request",
+    };
     write!(stream, "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", status, reason, text.len(), text)
 }
 
@@ -1970,14 +1974,40 @@ fn handle_conn(
                 .and_then(|v| v.trim().parse().ok())
         })
         .unwrap_or(0);
-    while buf.len() < header_end + content_length {
+    // Bound request bodies: a local client declaring a huge Content-Length must
+    // not be able to grow daemon memory without limit.
+    const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+    if content_length > MAX_BODY_BYTES {
+        return respond(
+            &mut stream,
+            413,
+            &serde_json::json!({
+                "ok": false,
+                "error": format!(
+                    "request body too large: {} bytes declared, limit is {} bytes",
+                    content_length, MAX_BODY_BYTES
+                )
+            }),
+        );
+    }
+    let total_needed = match header_end.checked_add(content_length) {
+        Some(t) => t,
+        None => {
+            return respond(
+                &mut stream,
+                400,
+                &serde_json::json!({"ok": false, "error": "invalid Content-Length"}),
+            )
+        }
+    };
+    while buf.len() < total_needed {
         let n = stream.read(&mut chunk)?;
         if n == 0 {
             break;
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    let body_bytes = &buf[header_end..(header_end + content_length).min(buf.len())];
+    let body_bytes = &buf[header_end..total_needed.min(buf.len())];
     if method == "GET" && path == "/health" {
         return respond(
             &mut stream,

@@ -2,7 +2,7 @@
 name = "aster"
 version = "0.6.0"
 edition = "2021"
-description = "ASTER — AI-native typed workflow language, compiler and guarded Cognitive JIT runtime (v0.1)"
+description = "ASTER - a typed, effect-aware AI workflow language with a guarded Cognitive JIT runtime (v0.6)"
 license = "MIT"
 
 [[bin]]

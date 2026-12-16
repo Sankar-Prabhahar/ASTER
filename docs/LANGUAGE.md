@@ -1,4 +1,4 @@
-# ASTER Language v0.1
+# ASTER Language (v0.6)
 
 ## Grammar (EBNF, implemented subset)
 
@@ -30,7 +30,7 @@ Generic: `List<T> Map<K,V> Option<T> Result<T,E> Candidate<T> Verified<T> Schema
 plus reserved-for-later `Tensor`, `Embedding`, `Stream`, `Tokens`.
 Schemas are nominal record types from `schema` declarations.
 
-## Enums and field bounds (v0.1.1, verified against a real local model)
+## Enums and field bounds (verified against a real local model)
 
 ```
 enum Category { billing technical account general }
@@ -51,8 +51,11 @@ schema Ticket {
   `minLength: 1`).
 
 **Key rule:** `infer` produces `Candidate<T>` (unverified). A successful
-`verify` promotes the binding to `Verified<T>` at the type level. Nothing
-silently converts generated data into a verified result.
+`verify` promotes the binding to `Verified<T>` at the type level. For backward
+compatibility the checker still allows `return`ing an unverified `Candidate<T>`
+where `T` is declared, but it emits `WARN003`: only schema shape was checked,
+not domain correctness, and such traces cannot teach the JIT. Prefer `verify`
+before returning generated data.
 
 ## Effects
 
@@ -64,8 +67,11 @@ Full effect set reserved: `StateMutation`, `Random`.
 
 `trim lower upper length concat abs min max contains parse_int parse_float
 to_text clamp_int count_words`. Unknown builtins are compile errors.
+Arithmetic is checked: integer overflow, division by zero, non-finite float
+results and inverted `clamp_int` bounds are runtime errors, not silent zeros.
+`+` on `Text` concatenates; `- * /` require numeric operands.
 
-## Routing and caching (v0.3.0)
+## Routing and caching (v0.3.0; daemon cache v0.6)
 
 `infer` accepts two optional fields:
 
@@ -83,27 +89,42 @@ let result = infer small {
 The primary provider runs first (with bounded repair). If validation still fails
 or the result's numeric `confidence` field is below `min_confidence`, execution
 escalates to the declared fallback provider. Escalations are recorded per node
-in traces. Routing is explicit in the program — the runtime never silently
-switches models.
+in traces. Routing is explicit in the program: the runtime never silently
+switches models. The checker requires `min_confidence` to declare a `fallback`
+provider and an output schema with a numeric `confidence` field, otherwise the
+threshold would silently never trigger.
 
 Exact-match inference caching is opt-in (`ASTER_INFERENCE_CACHE=1`): validated
 results are cached process-wide keyed by provider/model + instruction + input +
 schema + sampling config. Deterministic pure computations are always cached
-(content-addressed, effect-safe). Semantic similarity caching is not shipped.
+(content-addressed, effect-safe). The HTTP daemon also has an opt-in **lexical**
+semantic cache (`ASTER_SEMANTIC_CACHE=1`; Jaccard token similarity, default
+threshold 0.85, per-entry adaptive thresholds, schema validation on every hit,
+sampled full verification every N hits, daemon-only, FIFO bounded). It is not
+embedding-based and has no measured accuracy claim outside the daemon.
 
 ## Durable execution (v0.3.0)
 
 `aster run --checkpoint-dir .aster/checkpoints` writes per-level checkpoints;
 `--resume-from <file>` restores completed nodes (marked `checkpoint` in traces)
-without re-executing side effects. Checkpoints are bound to the input hash;
-mismatched resumes are rejected. Delivery semantics remain at-least-once for
-in-flight steps — completion is what checkpointing guarantees.
+without re-executing side effects. Checkpoints are bound to the input hash, the
+workflow name, the lowered graph hash, the schema declarations and enum domains;
+mismatched or legacy checkpoints are rejected. Checkpoint write failures fail
+the run instead of being silently ignored. Delivery semantics remain
+at-least-once for in-flight steps; completion is what checkpointing guarantees.
 
 ## Budgets
 
 `max_input_tokens max_output_tokens max_model_calls timeout: Ns max_concurrency`.
-Enforced at runtime (timeout wall-clock, model-call count, provider-reported
-output tokens; unknown → reported as unknown, never estimated from characters).
+Zero/negative token and concurrency budgets are compile errors. `timeout` is a
+wall-clock deadline passed down into in-flight provider HTTP calls (default
+120s, 7-day maximum). `max_model_calls` counts actual provider HTTP attempts,
+including repair retries, fallback-provider escalation and each provider's
+internal grammar -> json_object -> plain fallback chain; `act` tool calls are
+not model calls. Token budgets use provider-reported usage: calls that return
+no usage cannot be charged, and a multi-attempt completion is detected as
+over-budget after it returns (the spent calls are already made). Pre-checks
+treat each `infer`/`decide` as at least one call.
 
 ## Examples
 

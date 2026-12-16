@@ -400,7 +400,7 @@ fn validate_fields_prog(
     }
 }
 
-fn infer_expr_type(e: &Expr, env: &BTreeMap<String, TypeExpr>) -> TypeExpr {
+fn infer_expr_type(e: &Expr, env: &BTreeMap<String, TypeExpr>, p: &Program) -> TypeExpr {
     match e {
         Expr::Text(_) | Expr::Env(_) | Expr::EnvOptional(_) => TypeExpr::named("Text"),
         Expr::Int(_) => TypeExpr::named("Int"),
@@ -410,31 +410,45 @@ fn infer_expr_type(e: &Expr, env: &BTreeMap<String, TypeExpr>) -> TypeExpr {
             .get(v)
             .cloned()
             .unwrap_or_else(|| TypeExpr::named("Json")),
-        Expr::Field(inner, _) => {
-            if let Expr::Var(v) = &**inner {
-                env.get(v)
-                    .cloned()
-                    .unwrap_or_else(|| TypeExpr::named("Json"))
-            } else {
-                TypeExpr::named("Json")
+        Expr::Field(inner, field) => {
+            // Resolve the actual schema field type so returning `ticket.priority` as Int
+            // type-checks instead of being rejected as Candidate<Ticket>.
+            let base = unwrap(&infer_expr_type(inner, env, p));
+            if let Some(sc) = p.schema(&base) {
+                if let Some(f) = sc.fields.iter().find(|f| &f.name == field) {
+                    return f.ty.clone();
+                }
             }
+            TypeExpr::named("Json")
         }
         Expr::Call(n, _) => match n.as_str() {
-            "length" | "parse_int" | "clamp_int" | "count_words" => TypeExpr::named("Int"),
+            "length" | "parse_int" | "clamp_int" | "count_words" | "abs" | "min" | "max" => {
+                TypeExpr::named("Int")
+            }
             "parse_float" => TypeExpr::named("Float"),
             "contains" => TypeExpr::named("Bool"),
-            "abs" | "min" | "max" => TypeExpr::named("Int"),
             _ => TypeExpr::named("Text"),
         },
-        Expr::BinOp(_, op, _) => match op.as_str() {
+        Expr::BinOp(a, op, b) => match op.as_str() {
             ">=" | "<=" | "==" | "!=" | ">" | "<" | "&&" | "||" => TypeExpr::named("Bool"),
-            "+" | "-" | "*" | "/" => TypeExpr::named("Int"),
+            "+" | "-" | "*" | "/" => {
+                let ta = infer_expr_type(a, env, p);
+                let tb = infer_expr_type(b, env, p);
+                let (ba, bb) = (ta.base(), tb.base());
+                if op == "+" && (ba == "Text" || bb == "Text") {
+                    TypeExpr::named("Text")
+                } else if ba == "Float" || bb == "Float" {
+                    TypeExpr::named("Float")
+                } else {
+                    TypeExpr::named("Int")
+                }
+            }
             _ => TypeExpr::named("Json"),
         },
         Expr::List(items) => {
             let inner = items
                 .first()
-                .map(|x| infer_expr_type(x, env))
+                .map(|x| infer_expr_type(x, env, p))
                 .unwrap_or_else(|| TypeExpr::named("Json"));
             TypeExpr::Named("List".into(), vec![inner])
         }
@@ -452,7 +466,66 @@ fn check_stmts(
 ) {
     for st in stmts {
         match &st.kind {
-            StmtKind::Budget(_) => {}
+            StmtKind::Budget(b) => {
+                if let Some(v) = b.max_input_tokens {
+                    if v <= 0 {
+                        diags.push(Diagnostic {
+                            code: "TYPE051".into(),
+                            message: format!("max_input_tokens must be positive (got {})", v),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
+                if let Some(v) = b.max_output_tokens {
+                    if v <= 0 {
+                        diags.push(Diagnostic {
+                            code: "TYPE052".into(),
+                            message: format!("max_output_tokens must be positive (got {})", v),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
+                if let Some(v) = b.max_model_calls {
+                    if v < 0 {
+                        diags.push(Diagnostic {
+                            code: "TYPE053".into(),
+                            message: format!("max_model_calls must be non-negative (got {})", v),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
+                if let Some(v) = b.max_concurrency {
+                    if v == 0 {
+                        diags.push(Diagnostic {
+                            code: "TYPE054".into(),
+                            message: "max_concurrency must be at least 1".into(),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
+                if let Some(t) = b.timeout_secs {
+                    if !(t.is_finite() && t > 0.0) || t > 604_800.0 {
+                        diags.push(Diagnostic {
+                            code: "TYPE055".into(),
+                            message: format!(
+                                "timeout must be a positive finite duration of at most 604800s (7 days), got {}s",
+                                t
+                            ),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
+            }
             StmtKind::Let(n, e) | StmtKind::ComputeLet(n, e) => {
                 check_expr_vars(e, env, diags, used, st.span);
                 validate_fields_prog(p, e, env, diags, st.span);
@@ -465,7 +538,7 @@ fn check_stmts(
                         is_error: true,
                     });
                 }
-                env.insert(n.clone(), infer_expr_type(e, env));
+                env.insert(n.clone(), infer_expr_type(e, env, p));
             }
             StmtKind::InferLet {
                 var,
@@ -474,8 +547,23 @@ fn check_stmts(
                 output,
                 fallback_provider,
                 min_confidence,
+                max_output_tokens,
                 ..
             } => {
+                if let Some(v) = max_output_tokens {
+                    if *v <= 0 {
+                        diags.push(Diagnostic {
+                            code: "TYPE056".into(),
+                            message: format!(
+                                "infer max_output_tokens must be positive (got {})",
+                                v
+                            ),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                }
                 if let Some(fb) = fallback_provider {
                     if p.provider(fb).is_none() {
                         diags.push(Diagnostic {
@@ -492,6 +580,36 @@ fn check_stmts(
                         diags.push(Diagnostic {
                             code: "TYPE047".into(),
                             message: format!("min_confidence {} outside [0.0, 1.0]", mc),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                    if fallback_provider.is_none() {
+                        diags.push(Diagnostic {
+                            code: "TYPE057".into(),
+                            message: "min_confidence requires a fallback provider (otherwise the threshold can never trigger)"
+                                .into(),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: true,
+                        });
+                    }
+                    let has_numeric_confidence = p
+                        .schema(output)
+                        .map(|sc| {
+                            sc.fields.iter().any(|f| {
+                                f.name == "confidence" && matches!(f.ty.base(), "Float" | "Int")
+                            })
+                        })
+                        .unwrap_or(false);
+                    if !has_numeric_confidence {
+                        diags.push(Diagnostic {
+                            code: "TYPE058".into(),
+                            message: format!(
+                                "min_confidence requires output '{}' to be a schema with a numeric 'confidence' field",
+                                output
+                            ),
                             line: st.span.line,
                             col: st.span.col,
                             is_error: true,
@@ -589,8 +707,8 @@ fn check_stmts(
                 *has_return = true;
                 check_expr_vars(e, env, diags, used, st.span);
                 validate_fields_prog(p, e, env, diags, st.span);
-                let rt = infer_expr_type(e, env);
-                // allow Candidate<T>/Verified<T> -> T, and Var schema direct
+                let rt = infer_expr_type(e, env, p);
+                // allow Candidate<T>/Verified<T> -> T, and Var schema direct.
                 let ok = types_compatible(&rt, ret_ty);
                 if !ok {
                     diags.push(Diagnostic {
@@ -604,6 +722,21 @@ fn check_stmts(
                         col: st.span.col,
                         is_error: true,
                     });
+                } else {
+                    let TypeExpr::Named(n, args) = &rt;
+                    if n == "Candidate" && args.len() == 1 {
+                        diags.push(Diagnostic {
+                            code: "WARN003".into(),
+                            message: format!(
+                                "returning unverified infer result Candidate<{}> as {}; only schema validation was checked - add a verify block to confirm domain semantics and enable JIT learning from this trace",
+                                args[0].render(),
+                                ret_ty.render()
+                            ),
+                            line: st.span.line,
+                            col: st.span.col,
+                            is_error: false,
+                        });
+                    }
                 }
             }
         }

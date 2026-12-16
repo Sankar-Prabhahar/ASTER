@@ -152,7 +152,7 @@ pub fn eval_expr(e: &Expr, env: &BTreeMap<String, Value>) -> Result<Value, Strin
             }
             let l = eval_expr(a, env)?;
             let r = eval_expr(b, env)?;
-            Ok(eval_binop(&l, op, &r))
+            eval_binop(&l, op, &r)
         }
     }
 }
@@ -175,7 +175,11 @@ fn eval_call(name: &str, args: &[Value]) -> Result<Value, String> {
             }
             Value::Text(s)
         }
-        "abs" => Value::Int(a0.as_i64().unwrap_or(0).abs()),
+        "abs" => {
+            Value::Int(a0.as_i64().unwrap_or(0).checked_abs().ok_or_else(|| {
+                "abs overflow: i64::MIN has no positive representation".to_string()
+            })?)
+        }
         "min" => Value::Int(args.iter().filter_map(|x| x.as_i64()).min().unwrap_or(0)),
         "max" => Value::Int(args.iter().filter_map(|x| x.as_i64()).max().unwrap_or(0)),
         "contains" => {
@@ -190,6 +194,12 @@ fn eval_call(name: &str, args: &[Value]) -> Result<Value, String> {
             let v = a0.as_i64().unwrap_or(0);
             let lo = args.get(1).and_then(|x| x.as_i64()).unwrap_or(i64::MIN);
             let hi = args.get(2).and_then(|x| x.as_i64()).unwrap_or(i64::MAX);
+            if lo > hi {
+                return Err(format!(
+                    "clamp_int: lower bound {} exceeds upper bound {}",
+                    lo, hi
+                ));
+            }
             Value::Int(v.clamp(lo, hi))
         }
         "count_words" => Value::Int(a0.as_text().split_whitespace().count() as i64),
@@ -197,44 +207,121 @@ fn eval_call(name: &str, args: &[Value]) -> Result<Value, String> {
     })
 }
 
-pub fn eval_binop(l: &Value, op: &str, r: &Value) -> Value {
+fn is_float_value(v: &Value) -> bool {
+    match v {
+        Value::Float(_) => true,
+        Value::Json(j) => j.is_f64(),
+        _ => false,
+    }
+}
+
+fn int_operand(v: &Value, op: &str) -> Result<i64, String> {
+    if is_float_value(v) {
+        return Err(format!(
+            "operator '{}' received a Float in integer mode",
+            op
+        ));
+    }
+    v.as_i64().ok_or_else(|| {
+        format!(
+            "operator '{}' requires numeric operands, got {}",
+            op,
+            v.type_name()
+        )
+    })
+}
+
+fn float_result(v: f64, op: &str) -> Result<Value, String> {
+    if v.is_finite() {
+        Ok(Value::Float(v))
+    } else {
+        Err(format!("non-finite float result from '{}'", op))
+    }
+}
+
+pub fn eval_binop(l: &Value, op: &str, r: &Value) -> Result<Value, String> {
     match op {
         "+" => {
-            if let (Some(a), Some(b)) = (l.as_i64(), r.as_i64()) {
-                if matches!(l, Value::Float(_)) || matches!(r, Value::Float(_)) {
-                    return Value::Float(
-                        l.as_f64().unwrap_or(a as f64) + r.as_f64().unwrap_or(b as f64),
-                    );
+            // Float + numeric stays Float; Float + non-numeric falls through to
+            // text concatenation (consistent with Text + Int and the checker).
+            if is_float_value(l) || is_float_value(r) {
+                if let (Some(a), Some(b)) = (l.as_f64(), r.as_f64()) {
+                    return float_result(a + b, "+");
                 }
-                return Value::Int(a + b);
             }
-            Value::Text(format!("{}{}", l.as_text(), r.as_text()))
+            if matches!(l, Value::Int(_) | Value::Json(_))
+                && matches!(r, Value::Int(_) | Value::Json(_))
+            {
+                if let (Some(a), Some(b)) = (int_operand(l, "+").ok(), int_operand(r, "+").ok()) {
+                    return a
+                        .checked_add(b)
+                        .map(Value::Int)
+                        .ok_or_else(|| format!("integer overflow: {} + {}", a, b));
+                }
+            }
+            // Non-numeric '+' remains text concatenation (e.g. Text + Int).
+            Ok(Value::Text(format!("{}{}", l.as_text(), r.as_text())))
         }
-        "-" => Value::Int(l.as_i64().unwrap_or(0) - r.as_i64().unwrap_or(0)),
-        "*" => Value::Int(l.as_i64().unwrap_or(0) * r.as_i64().unwrap_or(0)),
-        "/" => {
-            let d = r.as_i64().unwrap_or(1);
-            Value::Int(if d == 0 {
-                0
-            } else {
-                l.as_i64().unwrap_or(0) / d
-            })
+        "-" | "*" | "/" => {
+            if is_float_value(l) || is_float_value(r) {
+                let a = l.as_f64().ok_or_else(|| {
+                    format!(
+                        "operator '{}' requires numeric operands, got {}",
+                        op,
+                        l.type_name()
+                    )
+                })?;
+                let b = r.as_f64().ok_or_else(|| {
+                    format!(
+                        "operator '{}' requires numeric operands, got {}",
+                        op,
+                        r.type_name()
+                    )
+                })?;
+                if op == "/" && b == 0.0 {
+                    return Err("division by zero".to_string());
+                }
+                let v = match op {
+                    "-" => a - b,
+                    "*" => a * b,
+                    _ => a / b,
+                };
+                return float_result(v, op);
+            }
+            let a = int_operand(l, op)?;
+            let b = int_operand(r, op)?;
+            let v = match op {
+                "-" => a
+                    .checked_sub(b)
+                    .ok_or_else(|| format!("integer overflow: {} - {}", a, b))?,
+                "*" => a
+                    .checked_mul(b)
+                    .ok_or_else(|| format!("integer overflow: {} * {}", a, b))?,
+                _ => {
+                    if b == 0 {
+                        return Err("division by zero".to_string());
+                    }
+                    a.checked_div(b)
+                        .ok_or_else(|| format!("integer overflow: {} / {}", a, b))?
+                }
+            };
+            Ok(Value::Int(v))
         }
-        ">=" => cmp_num(l, r)
+        ">=" => Ok(cmp_num(l, r)
             .map(|c| Value::Bool(c >= 0))
-            .unwrap_or(Value::Bool(false)),
-        "<=" => cmp_num(l, r)
+            .unwrap_or(Value::Bool(false))),
+        "<=" => Ok(cmp_num(l, r)
             .map(|c| Value::Bool(c <= 0))
-            .unwrap_or(Value::Bool(false)),
-        ">" => cmp_num(l, r)
+            .unwrap_or(Value::Bool(false))),
+        ">" => Ok(cmp_num(l, r)
             .map(|c| Value::Bool(c > 0))
-            .unwrap_or(Value::Bool(false)),
-        "<" => cmp_num(l, r)
+            .unwrap_or(Value::Bool(false))),
+        "<" => Ok(cmp_num(l, r)
             .map(|c| Value::Bool(c < 0))
-            .unwrap_or(Value::Bool(false)),
-        "==" => Value::Bool(values_equal(l, r)),
-        "!=" => Value::Bool(!values_equal(l, r)),
-        _ => l.clone(),
+            .unwrap_or(Value::Bool(false))),
+        "==" => Ok(Value::Bool(values_equal(l, r))),
+        "!=" => Ok(Value::Bool(!values_equal(l, r))),
+        _ => Err(format!("unsupported operator '{}'", op)),
     }
 }
 fn cmp_num(l: &Value, r: &Value) -> Option<i32> {
@@ -257,4 +344,76 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
         }
     }
     a.to_json() == b.to_json()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bin(a: Value, op: &str, b: Value) -> Result<Value, String> {
+        eval_binop(&a, op, &b)
+    }
+
+    #[test]
+    fn arithmetic_is_checked_and_float_aware() {
+        assert_eq!(
+            bin(Value::Int(7), "/", Value::Int(2)).unwrap(),
+            Value::Int(3)
+        );
+        assert_eq!(
+            bin(Value::Float(7.0), "/", Value::Float(2.0)).unwrap(),
+            Value::Float(3.5)
+        );
+        assert_eq!(
+            bin(Value::Float(7.0), "-", Value::Int(2)).unwrap(),
+            Value::Float(5.0)
+        );
+        assert_eq!(
+            bin(Value::Float(1.5), "*", Value::Int(2)).unwrap(),
+            Value::Float(3.0)
+        );
+        assert!(bin(Value::Int(1), "/", Value::Int(0))
+            .unwrap_err()
+            .contains("division by zero"));
+        assert!(bin(Value::Float(1.0), "/", Value::Float(0.0))
+            .unwrap_err()
+            .contains("division by zero"));
+        assert!(bin(Value::Int(i64::MAX), "+", Value::Int(1))
+            .unwrap_err()
+            .contains("overflow"));
+        assert!(bin(Value::Int(i64::MIN), "/", Value::Int(-1))
+            .unwrap_err()
+            .contains("overflow"));
+        assert!(bin(Value::Text("x".into()), "-", Value::Int(1)).is_err());
+        assert_eq!(
+            bin(Value::Text("a".into()), "+", Value::Text("b".into())).unwrap(),
+            Value::Text("ab".into())
+        );
+        assert_eq!(
+            bin(Value::Text("a".into()), "+", Value::Int(1)).unwrap(),
+            Value::Text("a1".into())
+        );
+        // Text + Float (and Float + Text) stays concatenation, matching the checker.
+        assert_eq!(
+            bin(Value::Text("v=".into()), "+", Value::Float(1.5)).unwrap(),
+            Value::Text("v=1.5".into())
+        );
+        assert_eq!(
+            bin(Value::Float(1.5), "+", Value::Text("x".into())).unwrap(),
+            Value::Text("1.5x".into())
+        );
+        // Non-finite float results are rejected rather than emitted as JSON null.
+        assert!(bin(Value::Float(f64::MAX), "*", Value::Float(2.0))
+            .unwrap_err()
+            .contains("non-finite"));
+
+        let env = BTreeMap::new();
+        let abs_min = Expr::Call("abs".to_string(), vec![Expr::Int(i64::MIN)]);
+        assert!(eval_expr(&abs_min, &env).is_err());
+        let clamp_bad = Expr::Call(
+            "clamp_int".to_string(),
+            vec![Expr::Int(5), Expr::Int(10), Expr::Int(1)],
+        );
+        assert!(eval_expr(&clamp_bad, &env).is_err());
+    }
 }

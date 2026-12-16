@@ -3,8 +3,12 @@
 - Scheduler: Kahn levels over AIR; ready Infer/Decide nodes run on bounded
   threads (`max_concurrency`, default 4). Pure nodes run inline with a
   content-addressed cache keyed by expression + bound input values.
-- Budgets enforced: wall-clock timeout, max model calls, max output tokens
-  (provider-reported; unknown reported as unknown).
+- Budgets enforced: wall-clock timeout (also passed into in-flight provider
+  requests), max model calls (actual provider HTTP attempts, including repair,
+  escalation and provider fallback chains), max input/output tokens
+  (provider-reported; unknown reported as unknown, never estimated). Tool calls
+  are not charged as model calls. Over-budget multi-attempt completions are
+  detected after they return, since tokens are already spent.
 - Providers: `ModelProvider` trait. `MockProvider` deterministic/offline.
   `OpenAiProvider` POSTs OpenAI-compatible `/v1/chat/completions`. When a
   schema is present it first tries grammar-constrained
