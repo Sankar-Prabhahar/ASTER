@@ -23,8 +23,16 @@ phrasing. A third follow-up (7.3) ran the four-arm JIT comparison on dataset600 
 pre-set 5-point margin: JIT+verify passed the margin with 15.1% deterministic coverage
 and 0/23 false-deterministic on test, but collection cost makes it net-negative below
 ≈2,000 requests and the split is template-mixed. A fourth (7.4) added daemon token
-auth and deterministic security regression tests. ASTER is a runtime with useful safety
-and determinism features, not a model-accuracy improvement.
+auth and deterministic security regression tests. A fifth (7.5) ran the controlling
+template-disjoint evaluation (dataset1740, unseen families + stress subtypes, predeclared
+criteria): **certification correctly refused the learned rules** (calibration error 45% at
+τ=2, driven by generic-token overfit), deterministic coverage on unseen families was 0%,
+and the success condition was **not met** — while also correcting the earlier McNemar
+p-values to exact two-sided form. Output budgets became fully atomic per-attempt
+reservations (7.1), and certification metadata/runtime enforcement became first-class.
+ASTER is a runtime with useful safety and determinism features, not a model-accuracy
+improvement — and, on current evidence, not yet a generalizing deterministic accelerator
+on unseen phrasing.
 
 ---
 
@@ -37,7 +45,7 @@ was built separately; both binaries were exercised with identical inputs.
 |---|---|---|
 | `cargo fmt --check` | pass | pass |
 | `cargo clippy --all-targets -- -D warnings` | pass | pass |
-| `cargo test --release` | 20 integration tests, 0 unit | 42 integration + 3 unit = 45, all pass |
+| `cargo test --release` | 20 integration tests, 0 unit | 45 integration + 10 unit = 55, all pass |
 | Release build | pass | pass |
 
 The fresh real-model benchmark committed at `ff5a00c` was **not** rerun for this audit:
@@ -244,7 +252,7 @@ the honest limitations above. This audit report is linked from the README.
 | Output cap sent to provider | workflow cap not applied | `max_tokens = min(remaining, cap)` |
 | Provider response without `usage` | uncharged | prompt estimate stays charged |
 | 1 GB declared daemon body | unbounded read | 413 at 8 MiB cap |
-| Tests | 20 | 45 (42 integration + 3 unit) |
+| Tests | 20 | 55 (45 integration + 10 unit) |
 
 ---
 
@@ -268,11 +276,13 @@ These are real and should stay on the roadmap. None of them invalidates the fixe
    showed SmolLM2-360M reporting confidence 1.0 on garbage; validation-failure
    escalation is the reliable trigger. `min_confidence` now fails loudly at compile time
    when it cannot work, but it does not make a weak model trustworthy.
-4. **JIT/learned execution remains evidence-limited.** Rules are learned only from
-   `confirmed` traces, but the fresh benchmark produced very few verified/confirmed
-   examples and the JIT path was not re-benchmarked here. The certification statistics
-   (Clopper–Pearson UCB) are only as meaningful as the trace sample and its
-   distribution; template-disjoint and distribution-shift evaluation remains necessary.
+4. **JIT/learned execution does not yet generalize to unseen templates (7.5).** Rules
+   are learned only from `confirmed` traces, but on the template-disjoint protocol the
+   learned keyword classifier failed calibration badly (45% accepted error at τ=2) and
+   certification correctly refused at 0% deterministic coverage. The certification
+   statistics (Clopper–Pearson UCB) are only as meaningful as the calibration sample and
+   its distribution; a passing bound on one template mix does not transfer to unseen
+   families (compare 7.3 vs 7.5).
 5. **Semantic cache is lexical, daemon-only, and unbenchmarked in this audit.** It uses
    Jaccard token similarity with adaptive thresholds, schema validation, and sampled
    verification; it is not embedding-based. No accuracy claim is made here.
@@ -356,15 +366,23 @@ weaker than advertised; it did not turn a 0.5B model into a reliable classifier.
 ### 7.1 Preemptive budget enforcement
 
 `CallBudget` is a single atomic budget shared by every node in a workflow run. Before each
-provider HTTP attempt the provider reserves one call and an estimated prompt charge
-(`chars/4`, minimum 1); if either reservation would exceed the limit, the attempt is
-rejected **without sending a request**. Retries reserve the prompt again because they
-resend it. The remaining output allowance is sent as the request's `max_tokens` (workflow
-cap wins over per-node cap). Provider-reported usage reconciles the prompt reservation
-after the response; a response without `usage` keeps the estimate charged. A budget error
-is terminal: it does not escalate to a fallback provider. Parallel nodes share the same
-counter; when one fails, siblings are cancelled before their next call, and the reported
-`model_calls` is the authoritative counter, not a per-node sum.
+provider HTTP attempt the provider reserves, in order, one call, the attempt's maximum
+permitted output tokens, and an estimated prompt charge (`chars/4`, minimum 1 — **estimate-
+based input enforcement**, because there is no backend tokenizer; actual provider-reported
+prompt usage reconciles afterward). If any part cannot be reserved, earlier parts roll back
+and the attempt is rejected **without sending a request**. This closes the concurrency hole
+in the first P1 cut, where `output_cap` merely *read* the remaining allowance: four parallel
+attempts could each receive a cap assuming the others had spent nothing. Now the output
+allowance itself is reserved atomically before dispatch; the reserved amount (per-attempt
+cap bounded by remaining workflow allowance) is sent as `max_tokens`. Retries reserve all
+three again because they resend the prompt and may generate again. After dispatch,
+provider-reported usage reconciles both reservations and unused output is released; a
+response without `usage`, or a dispatched attempt that fails, keeps the conservative charges.
+A budget error is terminal: it does not escalate to a fallback provider. Parallel nodes share
+the same counters; when one fails, siblings are cancelled before their next call/reservation,
+and the reported `model_calls` is the authoritative counter, not a per-node sum. Enforcement
+scope is one workflow run; cross-process/delegated-agent shared budgets (run-scoped budget
+attribution across an agent tree) are future work and are not claimed.
 
 | Probe | Result |
 |---|---|
@@ -375,18 +393,31 @@ counter; when one fails, siblings are cancelled before their next call, and the 
 | Fallback chain, budget 3 | sends exactly 3 requests, then stops; budget 4 succeeds and reports 4 |
 | Provider omits `usage` | estimate stays charged |
 | Hostile usage (`prompt_tokens = i64::MAX`, or negative) | clamped/saturated: fails the budget or reports 0, never wraps or refunds |
+| Two parallel infers, workflow `max_output_tokens: 8`, slow provider | exactly **1** request sent with `max_tokens: 8`; sibling blocked at output reservation (previously both read allowance 8 and both sent) |
+| Dispatched attempt fails (HTTP 500), workflow `max_output_tokens: 8` | retry stops at reservation — exactly 1 connection; reservation stays charged |
 
 Regression tests: `audit_input_budget_rejects_before_http_attempt`,
 `audit_parallel_nodes_cannot_overspend_call_budget`,
 `audit_output_cap_is_sent_to_provider`,
 `audit_actual_prompt_tokens_over_budget_fail_after_call`,
 `audit_provider_fallback_chain_counts_each_http_attempt`,
-`audit_hostile_usage_cannot_wrap_or_refund_tokens`, and the unit test
-`negative_or_missing_usage_never_refunds_budget`.
+`audit_hostile_usage_cannot_wrap_or_refund_tokens`,
+`audit_parallel_output_reservation_blocks_sibling_before_dispatch`,
+`audit_failed_dispatched_attempt_keeps_output_reservation`, and unit tests
+`negative_or_missing_usage_never_refunds_budget`,
+`output_reservation_is_atomic_and_rolls_back_when_undispatched`,
+`concurrent_attempts_cannot_overspend_output_budget` (4 threads, exactly 1 holds a
+100-token output budget).
 
-**Residual:** the estimate is not a tokenizer; a prompt can cost more than `chars/4`.
-`max_tokens` is a request parameter that a backend may ignore. Cancellation cannot
-interrupt a request already in flight. No monetary-cost budget exists.
+**Residual:** prompt-token enforcement is estimate-based (`chars/4` is not a tokenizer; the
+reserved estimate can under- or over-count — actual usage reconciles after the call, and an
+over-budget actual fails the run but cannot unsend the request). `max_tokens` is a request
+parameter a backend may ignore, and a backend that ignores it can exceed the output
+reservation; reconciliation then drives the remainder negative and fails the run.
+Reserving the full per-attempt maximum is conservative: a dispatched failure keeps its output
+reservation, so finite output budgets can exhaust earlier under a flaky provider instead of
+retrying freely. Cancellation cannot interrupt a request already in flight. No
+monetary-cost budget and no cross-process shared budget exist.
 
 ### 7.2 False accepts and lexical verification
 
@@ -466,17 +497,28 @@ combined with section 6 or the 60-task benchmark.
 JIT_VERIFY=83 because daemon error rows carry `model_calls: None`. A verify refusal
 happened *after* its inference call, so true calls are 152 and 129 respectively.
 
-Exact paired McNemar on correctness: JIT vs VERIFIED 100/5/1/46, p=0.109; JIT_VERIFY
-vs VERIFIED 101/5/0/46, p=0.03125 uncorrected (not significant after Bonferroni over
-the three comparisons, α=0.0167, and based on only 5 discordant pairs); RAW vs
-VERIFIED 101/0/0/51, p=1.0 (verified mode's correct set is identical to raw: verify
-converts wrong answers into refusals, it does not fix them). Verdict vs the pre-set
+Exact two-sided McNemar (binomial on discordant pairs, doubled one-sided tail
+capped at 1) on correctness — **corrected 2026-12-18**: the original script stored
+one-sided tails under an ambiguous `p_exact` key. JIT vs VERIFIED: both 100,
+only-JIT **5**, only-verified **1**, neither 46, two-sided p=0.21875 (one-sided
+favoring JIT 0.109). JIT_VERIFY vs VERIFIED: both 101, only-JIT_VERIFY **5**,
+only-verified **0**, neither 46, two-sided p=0.0625 (one-sided 0.03125; 0.0625 is
+the smallest two-sided value attainable with 5 discordant pairs, and it is not
+significant at 0.05 even before multiplicity). RAW vs VERIFIED 101/0/0/51,
+p=1.0 (verified mode's correct set is identical to raw: verify converts wrong
+answers into refusals, it does not fix them). The fixture's p-values were
+recomputed from its unchanged rows; see `mcnemar_correction` there. Verdict vs the pre-set
 margin: **PASS** — JIT+verify 69.7% vs verified 66.4% is +3.3 pts, inside the 5-pt
 loss allowance. Holdout gate (val, 20 examples): 14/20 passed, fallback rate 0.30,
 false-deterministic 0.0 for both artifacts.
 
 Honest limits:
 
+- **Validity was not reported for this run and is not inferred.** Accuracy (over
+  all 152), accepted precision, coverage (accepted/all) and refusals are separate
+  quantities above; the fixture's `schema_valid` counts conflate refusals with
+  invalid returns, so no validity rate is claimed here. Section 7.5 reports
+  validity-among-returned separately for every arm.
 - **0/23 false-deterministic on test is not proof of ≤5% risk.** The one-sided 95%
   Clopper–Pearson upper bound for 0/23 is 12.2%. The ≤5% statement rests on the
   separate calibration sample (0/106, UCB 2.79%), not on the test rows.
@@ -520,6 +562,127 @@ Residual gaps (unchanged in kind, narrowed in degree): no coverage-guided fuzzin
 limiting (one OS thread per connection), no native TLS, and the authenticated `/run`
 `file` field still reads a local path — only token holders may use it.
 
+### 7.5 Template-disjoint benchmark (dataset1740) — success condition NOT met
+
+Script: `scripts/template_disjoint_bench.py`; generator: `scripts/gen_dataset1740.py`;
+fixture: `fixtures/dataset1740.jsonl` (1740 rows) and
+`fixtures/template_disjoint_bench_results.json`. Predeclared before running: accuracy-loss
+margin 5 pts (JIT+verify vs verified), risk target 5% (one-sided 95% Clopper–Pearson on
+calibration), useful deterministic coverage ≥10% on test. Splits share **no template string
+and no opener/closer framing** (asserted in the generator and re-audited):
+train 300 (10 families/label) → confirmed traces only (209/300 succeeded, trained_on=140);
+val 200 (5/label) → 20-row holdout gate (10/20 passed); calibration 1000 (5/label) →
+certification; test 240 measured once (4 unseen families/label + negation/typo/paraphrase/
+short/multi-intent stress families). Identical model (Qwen2.5-0.5B via Ollama), prompt,
+schema, temperature 0; arms rotated.
+
+**Certification refused both artifacts.** Fixed-sequence calibration:
+τ=2 accepted 106, errors 48, UCB 0.537; τ=1 accepted 402, errors 101, UCB 0.289;
+τ=3 accepted 8 and τ≥4 accepted 0 (below the 100-accepted floor, skipped). No threshold
+met the 5% target, so **no LearnedInfer rules were embedded** and deterministic coverage
+is 0% by construction. Compilation cost: collection 300 requests / 246.9 s wall +
+optimize 25.7 s + 25.5 s = **298.2 s total wall** (never counted as 0).
+
+| Arm | Correct /240 | Returned (valid) | Precision | Coverage | Refused | Mean/p50/p95 ms | True calls |
+|---|---|---|---|---|---|---|---|
+| RAW_GRAMMAR | 141 (58.8%) | 240 (240) | 58.8% | 100% | 0 | 684/633/1023 | 240 |
+| ASTER_VERIFIED | 112 (46.7%) | 114 (114) | 98.2% | 47.5% | 126 (52.5%) | 703/649/1045 | 240 |
+| ASTER_JIT | 141 (58.8%) | 240 (240) | 58.8% | 100% | 0 | 691/644/979 | 240 |
+| ASTER_JIT_VERIFY | 115 (47.9%) | 117 (117) | 98.3% | 48.8% | 123 (51.2%) | 705/654/1058 | 240 |
+
+Validity among returned was measured for every arm: 100% in all four (grammar decoding
+plus ASTER schema validation return only valid records; invalid-returned = 0 everywhere).
+ASTER_VERIFIED/JIT_VERIFY each still returned 2 false accepts (114 accepted/112 correct;
+117/115). Deterministic coverage 0/240 and false-deterministic rate undefined (0/0) in
+both JIT arms. Artifact graphs contain no `LearnedInfer` node
+(verify: Input/Compute/Infer/Verify/Return; noverify: Input/Compute/Infer/Return).
+
+Exact two-sided McNemar on correctness: JIT_VERIFY vs VERIFIED both 112, only-JIT_VERIFY
+**3**, only-verified **0**, neither 125, p=0.25 (one-sided 0.125); JIT vs VERIFIED
+both 112, only-JIT **29**, only-verified **0**, neither 99, p≈3.7e-9 (this is a *verify
+ablation*, not a JIT effect — the JIT arms contained no learned rules); JIT_VERIFY vs
+RAW both 111, only-JIT_VERIFY **4**, only-raw **30**, neither 95, p≈6.2e-6.
+
+By subtype (correct/n): regular 160 — RAW 101, VERIFIED 90, JIT_VERIFY 93; negation 20 —
+8/7/7; typo 20 — 11/6/6; paraphrase 20 — 11/2/2 (strict lexical verify refuses most
+paraphrases whose wording is outside its keyword lists); short 8 — 3/3/3; multi-intent
+12 — 7/4/4 (first-intent convention) .
+
+**Verdicts vs predeclared criteria:** accuracy margin PASS on paper (47.9% vs 46.7%) but
+**not attributable to JIT** — with no learned rules embedded, JIT_VERIFY is just the
+statically optimized graph plus run-to-run nondeterminism (3 discordant rows). Useful
+coverage **FAIL** (0% < 10%). False-deterministic risk **undefined** (no deterministic
+predictions were made). **Overall success condition: NOT MET.** ASTER does not retain
+useful deterministic coverage on unseen template families with the current learner.
+
+The earlier dataset1800 v2 run (section 6) certified under the then-current verify, a
+different template partition, and shared framing pools; it does not transfer to this
+protocol. That sensitivity to trace selection and framing is itself evidence that
+template-mixed or loosely-disjoint certification overstates generalization — this 7.5
+protocol (current verify, asserted template+framing disjointness) is the controlling
+measurement.
+
+**Diagnosis (offline, from the refused rules and calibration labels).** All 48 τ=2
+calibration errors came from one unseen account template — “The login page rejects my
+correct password **every time**” — classified technical because the learner had acquired
+the generic tokens `every`/`time` as technical keywords (technical list also contained
+the slot artifact `0x3f`; billing contained `149`/`one`). The general class learned **no**
+keywords at all. Train self-check reliability was 1.0 — pure template overfit. Had the
+refused rules been executed anyway (they were not; diagnostic only), τ=1 would have
+accepted 94 test rows with 10 errors and τ=2 would have accepted 44 with 3: still above
+the 5% risk target. Certification refusing was the system working as designed.
+
+**Post-run hardening (not re-evaluated here).** `tokenize_words` now excludes
+digit-containing tokens (slot amounts/codes are not class features) and adds closed-class
+words (`every`, `one`, `also`, `get`, `got`, `now`) to the stop list, with a unit test.
+This change was made **after** the measured run and was deliberately **not** evaluated on
+this test set (measured-once protocol); even with those tokens removed, calibration would
+still have refused (τ=1 error rate remains ≈15%). Whether the hardened learner retains
+useful coverage requires a fresh predeclared run on a new test draw.
+
+### 7.6 Research positioning (what is and is not novel)
+
+**Source caveat.** The works named by the requester — an October 2026 EMNLP survey on
+dynamic runtime graphs, an October 2026 fixed-sequence selective-risk paper, Microsoft's
+August 2026 TokenOps article, and the August 2026 TraceCompiler paper — were supplied as
+summaries in the task input. They were **not** independently fetched or read for this audit
+(web search was unavailable in this environment), so nothing below asserts their detailed
+contents. The comparison is limited to (a) capabilities verified in this repository and
+(b) the one TraceCompiler property stated in the supplied summary: its authors explicitly
+report that offline compilation costs were not included in their efficiency results.
+
+**Concession.** Compiling repeated agent traces into mostly-deterministic workflows is not
+original to ASTER. TraceCompiler (per the supplied summary) demonstrates mining repeated
+traces into deterministic replacements, and ASTER's Cognitive JIT is one member of that
+family. ASTER must not be presented as inventing trace compilation.
+
+| Component | ASTER (verified in this repo) | TraceCompiler (supplied summary only) | Plain grammar decoding + app validation |
+|---|---|---|---|
+| Learns deterministic replacements from traces | Yes — selective keyword rules per enum field, from **`confirmed` traces only** (schema-valid **and** verify-passed); schema validity alone never teaches | Yes — skill-guided mining/compilation of repeated traces into mostly-deterministic workflows | No learning; hand-written guards only |
+| Statistical risk certification before deterministic execution | Yes — fixed-sequence thresholds on an **independent calibration set**, one-sided Clopper–Pearson bound ≤ predeclared target; first passing threshold in the predeclared sequence certifies | Not described in the supplied summary (unverified either way) | No |
+| Certification metadata on the rule | `certified_error_upper_bound`, `certified_coverage`, `calibration_dataset_id` (content hash), `calibration_size`, `confidence_level`, `rule_version`, per-threshold attempts | Not described in the supplied summary | n/a |
+| Runtime enforcement of certification | Uncertified or over-target rules fall back to live inference at execution time | Not described in the supplied summary | n/a |
+| Typed / effect-aware compilation | Typed IR; `act` side effects refuse blind replay in specialized artifacts; approval gates | Workflows are the mined artifact; effect typing not described in summary | Application code only |
+| Runtime fallback + version pinning | Guards on input/provider; model/prompt/schema hash pins invalidate rules on drift | Not described in the supplied summary | n/a |
+| Shared execution budgets | Run-scoped atomic per-attempt reservations (call + max output + prompt estimate), parallel-safe (7.1) | Not a compilation result; not described in summary | Provider-side limits only, if configured |
+| Durable recovery + audit | Hash-bound checkpoints (format 2), content-hash traces without raw prompts | Not described in the supplied summary | None |
+| Offline cost accounting | Collection + compile wall time/calls and break-even **reported** (7.3/7.5); collection never counted as 0 | Authors explicitly did **not** include offline compilation costs in efficiency results (per summary) | No compilation cost; per-request cost only |
+
+**Positioning statement ASTER can defend:** the differentiation is the *integration* —
+verified-only trace learning + fixed-sequence statistical certification with machine-checked
+runtime enforcement + typed/effect-aware compilation + guarded fallback with version pinning
++ run-scoped atomic budgets + durable recovery/auditability — evaluated with offline costs
+included and with template-disjoint generalization measured separately (7.5). Any stronger
+novelty claim ("first to compile traces", "certified" without naming the bound, dataset, and
+confidence level) is explicitly disclaimed.
+
+**Evaluation dimensions adopted from the supplied survey summary:** beyond task accuracy,
+ASTER's benchmarks now report graph structure (artifact node kinds/counts), execution cost
+(calls, tokens, p50/p95, compilation wall time), robustness (stress subtypes: negation,
+typos, paraphrase, short fragments, multi-intent), and structural variation across inputs
+(per-subtype coverage/accuracy). Whether the final test retains useful deterministic
+coverage is an empirical question answered in 7.5, not asserted here.
+
 ---
 
 ## 8. Recommendation
@@ -530,10 +693,13 @@ builds are rejected). Before a 1.0 claim:
 
 1. Make unverified `Candidate<T>` returns a hard error or an explicit opt-in.
 2. ~~Add per-call budget reservation so a provider chain cannot overspend.~~ Done
-   (section 7.1), including hostile-usage clamping.
-3. Run a template-disjoint, distribution-shift JIT evaluation with enough confirmed
-   traces for the certification bound, and report refusals/coverage alongside accuracy.
-   The four-arm run in 7.3 is template-mixed and does not discharge this.
+   (section 7.1), including atomic output reservations under concurrency, rollback,
+   reconciliation, and hostile-usage clamping. Cross-process shared budgets remain future work.
+3. ~~Run a template-disjoint JIT evaluation~~ Done (7.5, dataset1740): certification
+   refused the current learner (0% deterministic coverage on unseen families) — the
+   evaluation discharged the evidence gap with a negative result. Remaining: improve
+   feature generalization (token hygiene landed, unevaluated) and rerun under a fresh
+   predeclared protocol on a new test draw; never tune on the measured test set.
 4. ~~Fuzz the lexer/parser and add a daemon auth story~~ Deterministic mutation tests,
    malformed-provider tests, and Bearer-token daemon auth landed (7.4); coverage-guided
    fuzzing, a long soak, connection limiting, and native TLS remain open.

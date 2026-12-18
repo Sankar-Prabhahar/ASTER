@@ -101,17 +101,18 @@ def make(label, templates, count):
         out.append(full)
     return out
 
-rows = []
-for label, templates in [("billing", BILLING), ("technical", TECHNICAL), ("account", ACCOUNT), ("general", GENERAL)]:
-    for email in make(label, templates, 38):
-        rows.append({"email": email, "label": label})
-rng.shuffle(rows)
-rows = rows[:150]
-for i, r in enumerate(rows):
-    r["split"] = "holdout" if i % 5 == 4 else "train"
-out = Path(__file__).resolve().parent.parent / "fixtures" / "dataset150.jsonl"
-out.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
-from collections import Counter
-print(f"wrote {len(rows)} -> {out}")
-print(Counter(r['label'] for r in rows), Counter(r['split'] for r in rows))
-print(rows[0]); print(rows[1])
+if __name__ == "__main__":
+    rows = []
+    for label, templates in [("billing", BILLING), ("technical", TECHNICAL), ("account", ACCOUNT), ("general", GENERAL)]:
+        for email in make(label, templates, 38):
+            rows.append({"email": email, "label": label})
+    rng.shuffle(rows)
+    rows = rows[:150]
+    for i, r in enumerate(rows):
+        r["split"] = "holdout" if i % 5 == 4 else "train"
+    out = Path(__file__).resolve().parent.parent / "fixtures" / "dataset150.jsonl"
+    out.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    from collections import Counter
+    print(f"wrote {len(rows)} -> {out}")
+    print(Counter(r['label'] for r in rows), Counter(r['split'] for r in rows))
+    print(rows[0]); print(rows[1])

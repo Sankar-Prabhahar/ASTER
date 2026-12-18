@@ -339,14 +339,26 @@ def summarize(rows, arm):
     learned = [r for r in rs if r["model_calls"] == 0]  # None (error) is not zero
     learned_ok = [r for r in learned if r["ok"] and schema_valid(r["value"])]
     learned_correct = sum(1 for r in learned_ok if r["value"].get("category") == r["label"])
+    returned = sum(1 for r in rs if r["ok"])
     return {
         "n": n,
-        "ok": sum(1 for r in rs if r["ok"]),
+        "ok": returned,
+        # Validity is measured separately for every arm (never inferred):
+        # schema_valid counts returned answers passing schema validation;
+        # refusals/errors are neither valid nor invalid returns.
         "schema_valid": len(ok_rows),
+        "validity_pct_of_returned": round(100.0 * len(ok_rows) / returned, 1) if returned else None,
+        "validity_pct_of_all": round(100.0 * len(ok_rows) / n, 1) if n else None,
+        "returned": returned,
         "correct": correct,
         "accuracy_pct": round(100.0 * correct / n, 1) if n else None,
         "accepted_precision_pct": round(100.0 * correct / len(ok_rows), 1) if ok_rows else None,
+        # Coverage = accepted (returned AND schema-valid) answers / all requests.
+        # Refusal rate = requests with no returned answer / all requests.
+        # Returned-but-invalid answers are reported separately, never merged.
         "coverage_pct": round(100.0 * len(ok_rows) / n, 1) if n else None,
+        "invalid_returned": returned - len(ok_rows),
+        "refusal_rate_pct": round(100.0 * (n - returned) / n, 1) if n else None,
         "refused": sum(1 for r in rs if not r["ok"]),
         "deterministic": len(learned),
         "deterministic_coverage_pct": round(100.0 * len(learned) / n, 1) if n else None,
@@ -373,11 +385,26 @@ def mcnemar(rows, a, b, key):
     neither = sum(1 for i in ids if not av[i] and not bv[i])
     m = only_a + only_b
     if m == 0:
-        p = 1.0
+        p_two = 1.0
+        p_one = 1.0
     else:
+        # Exact two-sided McNemar (binomial on discordant pairs): double the
+        # smaller one-sided tail, capped at 1. With m=5 ALL favoring A, the
+        # smallest possible two-sided p is 2 * (1/2)^5 = 0.0625 (not 0.03125,
+        # which is the one-sided value).
         k = min(only_a, only_b)
-        p = sum(__import__("math").comb(m, i) for i in range(k + 1)) / (2**m)
-    return {"both": both, "only_a": only_a, "only_b": only_b, "neither": neither, "p_exact": p}
+        tail = sum(__import__("math").comb(m, i) for i in range(k + 1)) / (2**m)
+        p_two = min(1.0, 2 * tail)
+        p_one = sum(__import__("math").comb(m, i) for i in range(only_a, m + 1)) / (2**m)
+    return {
+        "test": "exact two-sided McNemar (binomial on discordant pairs, doubled tail capped at 1)",
+        "both": both,
+        "only_a": only_a,
+        "only_b": only_b,
+        "neither": neither,
+        "p_exact_two_sided": p_two,
+        "p_exact_one_sided_favoring_a": p_one,
+    }
 
 
 def main():

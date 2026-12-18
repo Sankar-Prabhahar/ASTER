@@ -123,16 +123,27 @@ including repair retries, fallback-provider escalation, each provider's
 internal grammar -> json_object -> plain fallback chain, and concurrent sibling
 nodes; `act` tool calls are not model calls.
 
-Token budgets are enforced preemptively, before each HTTP attempt. The provider
-reserves one call plus an estimated prompt-token charge (chars/4, at least 1)
-and refuses to send the request when the call or token budget would be
-exceeded. Retries resend the prompt, so every attempt reserves the prompt
-estimate again. The remaining output allowance is sent to the provider as
-`max_tokens`; the workflow-level `max_output_tokens` takes precedence over a
-per-node cap. Provider-reported usage reconciles the reservation after the
-response. When a response carries no usage, the estimate stays charged, so an
-unaccountable provider cannot spend budget silently. Budget exhaustion is
-terminal and does not escalate to a fallback provider.
+Token budgets are enforced preemptively, before each HTTP attempt, as one
+atomic per-attempt reservation in this order: (1) one model call, (2) the
+attempt's maximum permitted output tokens, (3) an estimated prompt-token
+charge (chars/4, at least 1 — an estimate, not a tokenizer count, because the
+runtime has no access to the backend tokenizer). If any part cannot be
+reserved, the request is not sent and earlier parts roll back. Parallel
+siblings therefore cannot each assume the same remaining output allowance is
+unspent: the first attempt to reserve holds it. The reserved output amount
+(min(per-attempt cap, remaining workflow allowance)) is sent to the provider
+as `max_tokens`; the workflow-level `max_output_tokens` bounds every attempt.
+Retries resend the prompt, so every attempt reserves the prompt estimate
+again. After dispatch, provider-reported usage reconciles both reservations
+and any unused output reservation is released; when a dispatched attempt
+fails or carries no usage, the conservative charges stay in place, so an
+unaccountable provider cannot spend budget silently. (Consequence: with a
+finite output budget, a flaky provider whose first attempt fails after
+dispatch can exhaust the output allowance before a retry — the retry stops at
+reservation rather than risking overspend.) Budget exhaustion is terminal and
+does not escalate to a fallback provider. Enforcement is run-scoped (one
+workflow execution); shared budgets across processes/delegated agents are
+future work, not claimed here.
 
 ## Examples
 

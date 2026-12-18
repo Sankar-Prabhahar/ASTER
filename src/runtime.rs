@@ -929,16 +929,23 @@ fn pure_global_cache() -> &'static std::sync::Mutex<HashMap<String, Value>> {
 }
 
 pub fn tokenize_words(text: &str) -> std::collections::BTreeSet<String> {
+    // Closed-class / high-frequency function words carry no class signal and
+    // must never become learned keywords (e.g. "every time" in unrelated
+    // templates was learned as a technical feature in the 2026-12-18
+    // template-disjoint run and single-handedly failed calibration).
     const STOP: &[&str] = &[
         "the", "and", "was", "with", "this", "that", "you", "your", "are", "for", "not", "but",
         "all", "any", "can", "have", "has", "had", "will", "would", "there", "here", "what",
         "when", "where", "which", "who", "how", "why", "been", "were", "they", "them", "then",
         "than", "too", "very", "just", "from", "into", "over", "under", "after", "before", "about",
-        "because", "should", "could", "please",
+        "because", "should", "could", "please", "every", "one", "also", "get", "got", "now",
     ];
     text.to_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| w.len() >= 3 && !STOP.contains(w))
+        // Digit-containing tokens are slot artifacts (amounts like "149",
+        // error codes like "0x3f"), not class features: a repeated slot value
+        // in training templates must not become a learned keyword.
+        .filter(|w| w.len() >= 3 && !STOP.contains(w) && !w.chars().any(|c| c.is_ascii_digit()))
         .map(|w| w.to_string())
         .collect()
 }
@@ -1029,6 +1036,24 @@ fn execute_learned(
         })
         .collect();
     scored.sort_by(|a, b| b.1.cmp(&a.1));
+    // Certification is a runtime requirement, not just a compile-time step:
+    // rules without the compiler's certification stamp (or with a bound above
+    // the declared risk target) must never execute deterministically.
+    let certified_ok = rules.get("certified").and_then(|v| v.as_bool()) == Some(true)
+        && rules
+            .get("certified_error_upper_bound")
+            .and_then(|v| v.as_f64())
+            .map(|b| {
+                rules
+                    .get("risk_target")
+                    .and_then(|t| t.as_f64())
+                    .map(|t| b <= t)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+    if !certified_ok {
+        context_ok = false;
+    }
     let tau: i64 = rules.get("tau").and_then(|v| v.as_i64()).unwrap_or(1);
     let (top_class, top_score) = match scored.first() {
         Some((c, s)) => (c.clone(), *s),

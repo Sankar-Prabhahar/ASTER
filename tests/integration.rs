@@ -727,6 +727,122 @@ fn learned_infer_empty_keywords_falls_back_without_panic() {
 }
 
 #[test]
+fn learned_infer_requires_valid_certification_stamp_at_runtime() {
+    use aster_lib::ir::NodeKind;
+    use aster_lib::jit::SpecializedWorkflow;
+    fn run_with_rules(extra: serde_json::Value) -> aster_lib::runtime::RunOutcome {
+        let p = parse(TICKET).unwrap();
+        let w = p.workflow(None).unwrap();
+        let g = lower(&p, w);
+        let mut sg = g.clone();
+        let mut rules = serde_json::json!({
+            "keywords": {"billing": ["invoice", "billing"], "technical": ["crash"], "account": ["password"], "general": ["brochure"]},
+            "enum_field": "category",
+            "tau": 1,
+            "int_field": "priority",
+            "int_by_class": {"billing": 3},
+            "int_global": 3,
+            "text_fields": ["summary"]
+        });
+        if let (Some(dst), Some(src)) = (rules.as_object_mut(), extra.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+        for n in sg.nodes.iter_mut() {
+            if n.kind == NodeKind::Infer {
+                n.kind = NodeKind::LearnedInfer;
+                n.learned_rules = Some(rules.clone());
+            }
+        }
+        let spec = SpecializedWorkflow {
+            workflow: "classify_ticket".into(),
+            version: "test".into(),
+            source_traces: 2,
+            stable_nodes: vec![],
+            varying_inputs: vec![],
+            guards: vec![],
+            contains_side_effects: false,
+            created_at: "unix:1".into(),
+            validation: Default::default(),
+            graph: Some(sg),
+        };
+        let cfg = RuntimeConfig {
+            force_mock: true,
+            record_content: false,
+            specialized: Some(spec),
+            checkpoint_dir: None,
+            resume_from: None,
+        };
+        execute(
+            &p,
+            &g,
+            &serde_json::json!({"email": "invoice billing problem"}),
+            &cfg,
+        )
+        .expect("mock fallback or learned execution must succeed")
+    }
+
+    // No certification stamp: confident keywords must NOT execute learned.
+    let out = run_with_rules(serde_json::json!({}));
+    assert_eq!(
+        out.model_calls, 1,
+        "uncertified rules must fall back to live inference"
+    );
+    assert!(
+        out.trace
+            .nodes
+            .iter()
+            .any(|n| n.kind == "LearnedInfer" && n.cache_status == "fallback-infer"),
+        "{:?}",
+        out.trace.nodes
+    );
+
+    // Certified with bound at/under target: deterministic execution, 0 calls.
+    let out = run_with_rules(serde_json::json!({
+        "certified": true,
+        "certified_error_upper_bound": 0.03,
+        "risk_target": 0.05,
+        "certified_coverage": 0.42,
+        "confidence_level": 0.95,
+        "calibration_size": 1000,
+        "rule_version": "test-v1"
+    }));
+    assert_eq!(
+        out.model_calls, 0,
+        "certified rules must execute without a provider call"
+    );
+    assert_eq!(out.value.to_json()["category"], "billing");
+    assert!(
+        out.trace
+            .nodes
+            .iter()
+            .any(|n| n.kind == "LearnedInfer" && n.cache_status == "learned"),
+        "{:?}",
+        out.trace.nodes
+    );
+
+    // Certified stamp but bound above the declared target: must fall back.
+    let out = run_with_rules(serde_json::json!({
+        "certified": true,
+        "certified_error_upper_bound": 0.09,
+        "risk_target": 0.05
+    }));
+    assert_eq!(
+        out.model_calls, 1,
+        "over-target bound must fall back to live inference"
+    );
+    assert!(
+        out.trace
+            .nodes
+            .iter()
+            .any(|n| n.kind == "LearnedInfer" && n.cache_status == "fallback-infer"),
+        "{:?}",
+        out.trace.nodes
+    );
+}
+
+#[test]
 fn decide_output_outside_choices_is_error_not_coerced() {
     let src = r#"
 provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
@@ -1812,6 +1928,93 @@ workflow w(x: Text) -> T {
         "provider-side max_tokens must be capped by the workflow budget: {:?}",
         bodies[0]
     );
+}
+
+#[test]
+fn audit_parallel_output_reservation_blocks_sibling_before_dispatch() {
+    // Slow stub keeps the first request in flight while the sibling starts.
+    // The first attempt atomically reserves the whole 8-token output budget,
+    // so the sibling must fail BEFORE sending anything (regression: both
+    // siblings previously read the same remaining allowance and both sent
+    // requests carrying max_tokens=8 against one 8-token budget).
+    let server = spawn_counting_http(
+        150,
+        serde_json::json!({
+            "choices": [{"message": {"content": "{\"a\":\"ok\"}"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3}
+        }),
+    );
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_output_tokens: 8 max_concurrency: 2 timeout: 20s }
+    let t1 = infer local { input: x instruction: "Return a." output: T temperature: 0.0 max_output_tokens: 8 }
+    let t2 = infer local { input: x instruction: "Return a too." output: T temperature: 0.0 max_output_tokens: 8 }
+    verify t1 { assert length(t1.a) > 0 }
+    verify t2 { assert length(t2.a) > 0 }
+    return t1
+}
+"#;
+    {
+        let _env = RealEnvGuard::new(server.port);
+        let p = audit_parse(src).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let err = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "node one"}),
+            &audit_cfg(false),
+        )
+        .expect_err("the 8-token output budget can be reserved by only one parallel attempt");
+        assert!(err.contains("max_output_tokens=8"), "{}", err);
+    }
+    let (n, bodies) = server.finish();
+    assert_eq!(
+        n, 1,
+        "exactly one request may be sent; the sibling must be blocked at reservation"
+    );
+    let caps: Vec<Option<i64>> = bodies
+        .iter()
+        .map(|b| b.get("max_tokens").and_then(|v| v.as_i64()))
+        .collect();
+    assert_eq!(
+        caps,
+        vec![Some(8)],
+        "the single sent request carries the reserved cap"
+    );
+}
+
+#[test]
+fn audit_failed_dispatched_attempt_keeps_output_reservation() {
+    // A dispatched request that fails without usage keeps its full output
+    // reservation charged: the fallback-chain retry must stop at reservation
+    // instead of sending a second request against the same allowance.
+    let (port, handle) = spawn_http(vec![(500u16, "grammar failed".to_string())]);
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_output_tokens: 8 timeout: 20s }
+    let t = infer local { input: x instruction: "Return a." output: T temperature: 0.0 max_output_tokens: 8 }
+    verify t { assert length(t.a) > 0 }
+    return t
+}
+"#;
+    {
+        let _env = RealEnvGuard::new(port);
+        let p = audit_parse(src).unwrap();
+        let g = audit_lower(&p, p.workflow(None).unwrap());
+        let err = audit_execute(
+            &p,
+            &g,
+            &serde_json::json!({"x": "hello"}),
+            &audit_cfg(false),
+        )
+        .expect_err("retry must not reuse the failed attempt's output reservation");
+        assert!(err.contains("max_output_tokens=8"), "{}", err);
+    }
+    handle.join().unwrap(); // exactly one connection was ever made
 }
 
 #[test]

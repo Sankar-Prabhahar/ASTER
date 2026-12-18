@@ -330,11 +330,24 @@ Do not quote the fixture's raw sums for those arms.
 - **Verdict vs pre-set margin: PASS.** JIT+verify 69.7% vs ASTER verified 66.4% is
   +3.3 pts, inside the 5-pt loss allowance. Holdout gate: 14/20 passed, fallback
   0.30, false-deterministic 0.0 (both artifacts, certified).
-- Exact paired McNemar on correctness: JIT vs VERIFIED 100 both / 5 only-JIT / 1
-  only-verified / 46 neither, p=0.109; JIT_VERIFY vs VERIFIED 101/5/0/46, p=0.03125
-  uncorrected (not significant after Bonferroni over 3 comparisons, α=0.0167; only 5
-  discordant pairs); RAW vs VERIFIED 101/0/0/51, p=1.0 — verified mode's correct set
-  is identical to raw grammar's (verify turns wrong answers into refusals).
+- Exact two-sided McNemar (binomial on discordant pairs, doubled one-sided tail
+  capped at 1) on correctness — **corrected 2026-12-18**: the original script stored
+  one-sided tails under an ambiguous `p_exact` key. JIT vs VERIFIED: both 100,
+  only-JIT **5**, only-verified **1**, neither 46, two-sided p=0.21875 (one-sided
+  favoring JIT 0.109). JIT_VERIFY vs VERIFIED: both 101, only-JIT_VERIFY **5**,
+  only-verified **0**, neither 46, two-sided p=0.0625 (one-sided 0.03125; 0.0625 is
+  the smallest two-sided value attainable with 5 discordant pairs, not significant
+  at 0.05 even before multiplicity). RAW vs VERIFIED 101/0/0/51, p=1.0 — verified
+  mode's correct set is identical to raw grammar's (verify turns wrong answers into
+  refusals). Fixture p-values were recomputed from its unchanged rows (see
+  `mcnemar_correction` in `fixtures/jit_verify_bench_results.json`).
+- **Validity is explicitly unreported for this 2026-12-16 run.** The table above
+  separates accuracy over all requests, accepted-answer precision, coverage
+  (accepted/all) and refusals; it claims no validity rate for any arm. The retained
+  fixture's `schema_valid` counts conflate refusals with invalid returns, so no
+  validity percentage is inferred from them. The template-disjoint run below
+  (§"Template-disjoint…") reports validity among returned answers separately for
+  every arm.
 - **0/23 false-deterministic is not proof of ≤5% risk:** the one-sided 95%
   Clopper–Pearson upper bound for 0/23 is 12.2%. The ≤5% statement rests on the
   calibration sample (0/106, UCB 2.79%).
@@ -347,6 +360,57 @@ Do not quote the fixture's raw sums for those arms.
 - Template-mixed, not template-disjoint, and a single run on one backend: the
   certified v2 numbers in section 6 of `docs/AUDIT.md` (19/243 deterministic,
   50.6% vs 49.4%, p=0.125) remain the honest out-of-distribution ceiling.
+
+## Template-disjoint Cognitive JIT, dataset1740 (2026-12-18, `scripts/template_disjoint_bench.py`)
+
+Predeclared before running: accuracy-loss margin 5 pts (JIT_VERIFY vs VERIFIED), risk
+target 5% (one-sided 95% Clopper–Pearson on calibration), useful deterministic coverage
+≥10% on test. Generator `scripts/gen_dataset1740.py` asserts no template string and no
+opener/closer framing is shared across splits: train 300 (10 families/label, confirmed
+traces only, 209/300 succeeded, trained_on=140), val 200 (5/label; 20-row holdout gate
+10/20), calibration 1000 (5/label), test 240 measured once (4 unseen families/label +
+negation/typo/paraphrase/short/multi-intent). Identical model (Qwen2.5-0.5B, Ollama),
+prompt, schema, temp 0; arms rotated. Fixture:
+`fixtures/template_disjoint_bench_results.json`.
+
+**Certification REFUSED both artifacts** (fixed sequence on calibration: τ=2 accepted
+106/errors 48/UCB 0.537; τ=1 accepted 402/errors 101/UCB 0.289; τ≥3 below the
+100-accepted floor). No learned rules were embedded. Compilation cost: 300 collection
+requests (246.9 s) + optimize 25.7 s + 25.5 s = 298.2 s wall total.
+
+| Arm | Correct | Returned (valid) | Validity of returned | Precision | Coverage | Refused | Det. coverage | False det. | True calls | Mean/p50/p95 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RAW_GRAMMAR | 141/240 (58.8%) | 240 (240) | 100% | 58.8% | 100% | 0 | 0 | — | 240 | 684/633/1023 |
+| ASTER_VERIFIED | 112/240 (46.7%) | 114 (114) | 100% | 98.2% | 47.5% | 126 (52.5%) | 0 | — | 240 | 703/649/1045 |
+| ASTER_JIT | 141/240 (58.8%) | 240 (240) | 100% | 58.8% | 100% | 0 | 0 | — | 240 | 691/644/979 |
+| ASTER_JIT_VERIFY | 115/240 (47.9%) | 117 (117) | 100% | 98.3% | 48.8% | 123 (51.2%) | 0 | undef. (0/0) | 240 | 705/654/1058 |
+
+Validity was measured per arm (100% of returned in all four; 0 invalid returns).
+ASTER_VERIFIED and ASTER_JIT_VERIFY each returned 2 false accepts. Artifact graphs have
+no LearnedInfer node (verify: Input/Compute/Infer/Verify/Return).
+
+- **Verdicts: margin PASS on paper / coverage FAIL / false-deterministic undefined —
+  overall success NOT MET.** The margin pass is not a JIT effect: with no learned rules
+  embedded, JIT_VERIFY differs from VERIFIED only by the statically optimized graph and
+  nondeterminism (McNemar both 112, only-JIT_VERIFY 3, only-verified 0, neither 125,
+  exact two-sided p=0.25). Break-even is undefined (0 calls saved; 300 collection
+  requests spent).
+- Exact two-sided McNemar (binomial, doubled tail): JIT vs VERIFIED 112/29/0/99,
+  p≈3.7e-9 — a verify ablation (no-verify minus verify), not learning; JIT_VERIFY vs RAW
+  111/4/30/95, p≈6.2e-6.
+- By subtype (RAW/VERIFIED/JIT_VERIFY correct): regular 160 — 101/90/93; negation 20 —
+  8/7/7; typo 20 — 11/6/6; paraphrase 20 — 11/2/2; short 8 — 3/3/3; multi-intent 12 —
+  7/4/4 (first-intent convention). Paraphrase collapse under strict verify is the largest
+  robustness gap: correct raw answers are refused because their wording is outside the
+  verifier's keyword lists.
+- **Diagnosis:** all 48 τ=2 calibration errors were one unseen account template
+  (“…password every time”) classified technical via generic learned tokens `every`/`time`;
+  slot artifacts (`149`, `0x3f`) were also learned as keywords; the general class learned
+  no keywords. Train self-check reliability 1.0 was template overfit. Post-run tokenizer
+  hardening (digit tokens excluded; closed-class words stopped) landed after this run and
+  was **not** re-evaluated on this test set — a fresh predeclared run is required. Do not
+  quote the template-mixed dataset600 numbers (above) as generalization; on unseen
+  families the current learner certifies nothing.
 
 ## Protocol for future claims
 

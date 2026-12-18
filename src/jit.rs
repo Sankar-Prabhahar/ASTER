@@ -607,12 +607,34 @@ pub fn classify_scores(
     ))
 }
 
+/// One-sided confidence level for certification bounds.
+pub const CERT_CONFIDENCE: f64 = 0.95;
+/// Pre-declared fixed threshold sequence (never reordered from data).
+pub const CERT_THRESHOLD_SEQUENCE: [i64; 8] = [2, 1, 3, 4, 5, 6, 8, 10];
+/// Minimum accepted calibration examples for a threshold to be testable
+/// (a usefulness floor: certification with near-zero coverage is vacuous).
+pub const CERT_MIN_ACCEPTED: usize = 100;
+
 /// Risk-controlled certification (fixed-sequence testing):
-/// Thresholds tau are tested in a pre-declared order [2,1,3,4,5,6,8,10] on the
-/// CALIBRATION set (ground truth), each at level alpha with a one-sided 95%
-/// Clopper–Pearson upper bound on accepted-prediction error; the first tau whose
-/// bound satisfies the risk target certifies. Validation pairs are not used for
-/// selection (measured: validation point estimates do not survive template shift).
+/// Thresholds tau are tested in the pre-declared fixed sequence
+/// [`CERT_THRESHOLD_SEQUENCE`] on the CALIBRATION set (ground truth), each at
+/// level alpha = 1 - [`CERT_CONFIDENCE`] with a one-sided Clopper–Pearson
+/// upper bound on accepted-prediction error; the first tau whose bound
+/// satisfies the risk target certifies (fixed-sequence testing: the sequence
+/// and stopping rule are fixed before calibration data is examined, so no
+/// multiplicity correction is applied — and no other selection is permitted).
+/// Thresholds with fewer than [`CERT_MIN_ACCEPTED`] accepted calibration
+/// examples are skipped by a pre-declared rule and recorded as skipped.
+/// Validation pairs are measured and reported but NEVER used for selection
+/// (measured: validation point estimates do not survive template shift).
+///
+/// On success the rules gain first-class certification metadata:
+/// `certified_error_upper_bound`, `certified_coverage` (accepted/calibration
+/// size), `calibration_dataset_id` (content hash), `calibration_size`,
+/// `confidence_level`, `risk_target`, `rule_version` (hash of the learned
+/// rules before certification fields were added), `threshold_attempts`
+/// (per-tau accepted/errors/bound or skip), and validation coverage/error
+/// counts at the certified tau.
 /// Returns summary string; Err(reason) refuses certification (caller keeps live inference).
 pub fn certify_rules(
     rules: &mut serde_json::Value,
@@ -645,25 +667,35 @@ pub fn certify_rules(
         }
         (acc, err)
     };
-    // Fixed-sequence testing on the CALIBRATION set (pre-declared order [2,1,3,4,5,6,8,10],
-    // each tested at level alpha=1-conf; first pass certifies — no multiplicity correction
-    // needed under a fixed sequence). Validation pairs are reported for transparency but
-    // do NOT select tau: val point estimates do not survive template shift (measured:
-    // val 0% error at tau=1 while calibration error was 9.6% under pre-fix gates).
-    let _ = val_pairs;
+    // Fixed-sequence testing on the CALIBRATION set: sequence, skip rule, and
+    // stopping rule are all pre-declared constants above. Validation pairs are
+    // measured for the report only and do NOT select tau.
     let mut certified: Option<(i64, usize, usize, f64)> = None;
     let mut tried: Vec<String> = Vec::new();
-    for tau in [2i64, 1, 3, 4, 5, 6, 8, 10] {
+    let mut attempts: Vec<serde_json::Value> = Vec::new();
+    for tau in CERT_THRESHOLD_SEQUENCE {
         let (cacc, cerr) = eval_at_tau(calib_pairs, tau);
-        if cacc < 100 {
-            tried.push(format!("tau={}:accepted={}(<100,skipped)", tau, cacc));
+        if cacc < CERT_MIN_ACCEPTED {
+            tried.push(format!(
+                "tau={}:accepted={}(<{},skipped)",
+                tau, cacc, CERT_MIN_ACCEPTED
+            ));
+            attempts.push(serde_json::json!({
+                "tau": tau, "accepted": cacc, "errors": cerr,
+                "error_upper_bound": null, "skipped": true,
+                "skip_reason": format!("accepted < {}", CERT_MIN_ACCEPTED),
+            }));
             continue;
         }
-        let ucb = clopper_pearson_upper(cerr, cacc, 0.95);
+        let ucb = clopper_pearson_upper(cerr, cacc, CERT_CONFIDENCE);
         tried.push(format!(
             "tau={}:acc={} err={} ucb={:.4}",
             tau, cacc, cerr, ucb
         ));
+        attempts.push(serde_json::json!({
+            "tau": tau, "accepted": cacc, "errors": cerr,
+            "error_upper_bound": ucb, "skipped": false,
+        }));
         if ucb <= risk_target {
             certified = Some((tau, cacc, cerr, ucb));
             break;
@@ -676,17 +708,63 @@ pub fn certify_rules(
             tried.join("; ")
         )
     })?;
+    // Rule version: content hash of the learned rules BEFORE certification
+    // fields are added, so it identifies exactly what was certified.
+    let rule_version = crate::trace::hash_value(rules);
+    // Calibration identity: content hash of the ordered (text, truth) pairs.
+    let calibration_dataset_id = crate::trace::hash_value(
+        &serde_json::to_value(calib_pairs).unwrap_or(serde_json::json!([])),
+    );
+    let calib_total = calib_pairs.len();
+    let certified_coverage = if calib_total > 0 {
+        cacc as f64 / calib_total as f64
+    } else {
+        0.0
+    };
+    let (vacc, verr) = eval_at_tau(val_pairs, tau);
     if let Some(obj) = rules.as_object_mut() {
         obj.insert("certified".into(), serde_json::json!(true));
         obj.insert("risk_target".into(), serde_json::json!(risk_target));
         obj.insert("tau".into(), serde_json::json!(tau));
         obj.insert("calib_accepted".into(), serde_json::json!(cacc));
         obj.insert("calib_errors".into(), serde_json::json!(cerr));
+        // Backward-compatible alias kept for existing artifact consumers.
         obj.insert("ucb95".into(), serde_json::json!(ucb));
+        obj.insert("certified_error_upper_bound".into(), serde_json::json!(ucb));
+        obj.insert(
+            "certified_coverage".into(),
+            serde_json::json!(certified_coverage),
+        );
+        obj.insert(
+            "calibration_dataset_id".into(),
+            serde_json::json!(calibration_dataset_id),
+        );
+        obj.insert("calibration_size".into(), serde_json::json!(calib_total));
+        obj.insert(
+            "confidence_level".into(),
+            serde_json::json!(CERT_CONFIDENCE),
+        );
+        obj.insert("rule_version".into(), serde_json::json!(rule_version));
+        obj.insert(
+            "threshold_sequence".into(),
+            serde_json::json!(CERT_THRESHOLD_SEQUENCE),
+        );
+        obj.insert("threshold_attempts".into(), serde_json::json!(attempts));
+        obj.insert("validation_accepted".into(), serde_json::json!(vacc));
+        obj.insert("validation_errors".into(), serde_json::json!(verr));
+        obj.insert(
+            "validation_coverage".into(),
+            serde_json::json!(if val_pairs.is_empty() {
+                0.0
+            } else {
+                vacc as f64 / val_pairs.len() as f64
+            }),
+        );
+        obj.insert("validation_size".into(), serde_json::json!(val_pairs.len()));
     }
     Ok(format!(
-        "CERTIFIED tau={} calib_accepted={} calib_errors={} ucb95={:.4} <= target {:.2}",
-        tau, cacc, cerr, ucb, risk_target
+        "CERTIFIED tau={} calib_accepted={} calib_errors={} ucb95={:.4} <= target {:.2} coverage={:.4}",
+        tau, cacc, cerr, ucb, risk_target, certified_coverage
     ))
 }
 
@@ -696,5 +774,181 @@ pub fn break_even(compilation_cost: f64, baseline: f64, optimized: f64) -> Optio
         Some(compilation_cost / denom)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules() -> serde_json::Value {
+        serde_json::json!({
+            "schema": "Ticket",
+            "enum_field": "category",
+            "keywords": {
+                "billing": ["invoice", "billing", "charged"],
+                "technical": ["crash"],
+                "account": ["password"],
+                "general": ["brochure"]
+            },
+            "trained_on": 80
+        })
+    }
+
+    #[test]
+    fn tokenizer_excludes_slot_artifacts_and_function_words() {
+        let toks = crate::runtime::tokenize_words(
+            "Invoice charged $149 with error 0x3f every time, one also got now",
+        );
+        assert!(toks.contains("invoice"), "{:?}", toks);
+        assert!(toks.contains("charged"), "{:?}", toks);
+        assert!(
+            !toks.contains("149"),
+            "slot amount must not be a feature: {:?}",
+            toks
+        );
+        assert!(
+            !toks.contains("0x3f"),
+            "error-code slot must not be a feature: {:?}",
+            toks
+        );
+        assert!(
+            !toks.contains("every"),
+            "function word must not be a feature: {:?}",
+            toks
+        );
+        assert!(!toks.contains("one"), "{:?}", toks);
+        assert!(!toks.contains("also"), "{:?}", toks);
+        assert!(!toks.contains("got"), "{:?}", toks);
+        assert!(!toks.contains("now"), "{:?}", toks);
+    }
+
+    #[test]
+    fn certification_records_bound_coverage_identity_and_attempts() {
+        let calib: Vec<(String, String)> = (0..150)
+            .map(|i| {
+                (
+                    format!("invoice billing charged reference {}", 100 + i),
+                    "billing".to_string(),
+                )
+            })
+            .collect();
+        let val: Vec<(String, String)> = (0..10)
+            .map(|i| {
+                (
+                    format!("invoice billing charged sample {}", 200 + i),
+                    "billing".to_string(),
+                )
+            })
+            .collect();
+        let mut r = rules();
+        let msg = certify_rules(&mut r, &val, &calib, 0.05)
+            .expect("zero errors in 150 accepted must certify at 5%");
+        assert!(msg.contains("CERTIFIED"), "{}", msg);
+        assert_eq!(r["certified"], serde_json::json!(true));
+        let bound = r["certified_error_upper_bound"].as_f64().unwrap();
+        assert!(bound <= 0.05, "bound {} must meet target", bound);
+        assert_eq!(
+            r["ucb95"].as_f64().unwrap(),
+            bound,
+            "ucb95 alias must match certified_error_upper_bound"
+        );
+        assert_eq!(r["certified_coverage"].as_f64().unwrap(), 1.0);
+        assert_eq!(r["calibration_size"], serde_json::json!(150));
+        assert_eq!(r["confidence_level"].as_f64().unwrap(), 0.95);
+        assert_eq!(r["risk_target"].as_f64().unwrap(), 0.05);
+        assert_eq!(r["tau"], serde_json::json!(2), "first in fixed sequence");
+        let cid = r["calibration_dataset_id"].as_str().unwrap();
+        assert_eq!(
+            cid.len(),
+            64,
+            "dataset identity must be a sha256 hex: {}",
+            cid
+        );
+        assert!(
+            !r["rule_version"].as_str().unwrap().is_empty(),
+            "rule_version must be recorded"
+        );
+        let attempts = r["threshold_attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1, "first passing tau stops the sequence");
+        assert_eq!(attempts[0]["tau"], serde_json::json!(2));
+        assert_eq!(attempts[0]["accepted"], serde_json::json!(150));
+        assert_eq!(attempts[0]["errors"], serde_json::json!(0));
+        assert_eq!(attempts[0]["skipped"], serde_json::json!(false));
+        // Validation is measured and reported, never used for selection.
+        assert_eq!(r["validation_accepted"], serde_json::json!(10));
+        assert_eq!(r["validation_errors"], serde_json::json!(0));
+        assert_eq!(r["validation_coverage"].as_f64().unwrap(), 1.0);
+        assert_eq!(r["validation_size"], serde_json::json!(10));
+    }
+
+    #[test]
+    fn certification_refuses_when_every_threshold_fails() {
+        // Confidently wrong at every margin: billing keywords, technical truth.
+        let calib: Vec<(String, String)> = (0..150)
+            .map(|i| {
+                (
+                    format!("invoice billing charged reference {}", 300 + i),
+                    "technical".to_string(),
+                )
+            })
+            .collect();
+        let mut r = rules();
+        let err = certify_rules(&mut r, &[], &calib, 0.05)
+            .expect_err("100% accepted error must never certify");
+        assert!(err.contains("FAILED"), "{}", err);
+        assert!(
+            r.get("certified").is_none(),
+            "refused certification must not stamp rules"
+        );
+    }
+
+    #[test]
+    fn certification_refuses_vacuous_coverage() {
+        // Only 50 accepted calibration examples (< floor): every tau is
+        // skipped, so a refuse-almost-everything policy cannot certify.
+        let calib: Vec<(String, String)> = (0..50)
+            .map(|i| {
+                (
+                    format!("invoice billing charged reference {}", 400 + i),
+                    "billing".to_string(),
+                )
+            })
+            .collect();
+        let mut r = rules();
+        let err = certify_rules(&mut r, &[], &calib, 0.05)
+            .expect_err("below the accepted-count floor must not certify");
+        assert!(err.contains("skipped"), "{}", err);
+        assert!(r.get("certified").is_none());
+    }
+
+    #[test]
+    fn fixed_sequence_certifies_first_passing_threshold() {
+        // tau=2 accepts 100 confidently-wrong examples (fails); tau=1 then
+        // also accepts 4000 margin-1 correct examples, diluting the accepted
+        // error rate below target. Sequence order is fixed: [2, 1, ...].
+        let mut calib: Vec<(String, String)> = (0..100)
+            .map(|i| {
+                (
+                    format!("invoice billing charged reference {}", 500 + i),
+                    "technical".to_string(),
+                )
+            })
+            .collect();
+        calib
+            .extend((0..4000).map(|i| (format!("invoice item{}", 600 + i), "billing".to_string())));
+        let mut r = rules();
+        certify_rules(&mut r, &[], &calib, 0.05)
+            .expect("tau=1 must certify after tau=2 fails in fixed sequence");
+        assert_eq!(r["tau"], serde_json::json!(1));
+        assert_eq!(r["calib_errors"], serde_json::json!(100));
+        let attempts = r["threshold_attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[0]["tau"], serde_json::json!(2));
+        assert!(attempts[0]["error_upper_bound"].as_f64().unwrap() > 0.05);
+        assert_eq!(attempts[1]["tau"], serde_json::json!(1));
+        assert!(attempts[1]["error_upper_bound"].as_f64().unwrap() <= 0.05);
+        let cov = r["certified_coverage"].as_f64().unwrap();
+        assert!((cov - 4100.0 / 4100.0).abs() < 1e-9, "coverage {}", cov);
     }
 }

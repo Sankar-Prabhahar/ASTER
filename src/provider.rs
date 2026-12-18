@@ -97,6 +97,48 @@ impl CallBudget {
             }
         }
     }
+    /// Reserve one complete provider attempt in the required order: call,
+    /// maximum permitted output, then estimated input. The returned guard rolls
+    /// back every reservation if the attempt is dropped before dispatch. Once
+    /// dispatched, dropping it without reconciliation keeps the conservative
+    /// charges (a failed provider may have consumed tokens).
+    pub fn begin_attempt(
+        &self,
+        requested_output: Option<i64>,
+        input_chars: usize,
+    ) -> Result<AttemptReservation<'_>, String> {
+        if self.is_cancelled() {
+            return Err("budget exceeded: workflow cancelled by a parallel budget failure".into());
+        }
+        self.try_reserve_call()?;
+        let (output_reserved, output_cap) = match self.reserve_output(requested_output) {
+            Ok(v) => v,
+            Err(e) => {
+                self.release_call();
+                return Err(e);
+            }
+        };
+        let input_reserved = match self.reserve_input_estimate(input_chars) {
+            Ok(v) => v,
+            Err(e) => {
+                self.reconcile_output(output_reserved, Some(0));
+                self.release_call();
+                return Err(e);
+            }
+        };
+        Ok(AttemptReservation {
+            budget: self,
+            input_reserved,
+            output_reserved,
+            output_cap,
+            dispatched: false,
+            settled: false,
+        })
+    }
+    fn release_call(&self) {
+        self.remaining_calls.fetch_add(1, Ordering::SeqCst);
+        self.used_calls.fetch_sub(1, Ordering::SeqCst);
+    }
     /// Reserve an estimated input-token charge before an HTTP attempt. The
     /// estimate is deliberately conservative (chars/4, at least 1) because the
     /// runtime has no tokenizer; the actual charge is reconciled after the call.
@@ -150,34 +192,48 @@ impl CallBudget {
             Some(cur.saturating_add(amount.max(0)))
         });
     }
-    /// Provider-side output cap: never ask the backend for more tokens than the
-    /// workflow has left. Reject before the request when the budget is spent.
-    pub fn output_cap(&self, requested: Option<i64>) -> Result<Option<i64>, String> {
+    /// Atomically reserve the maximum output this attempt may request. Unlike a
+    /// read-only cap, concurrent attempts cannot all assume the same allowance
+    /// is unspent. Returns (reserved tokens, provider-side max_tokens cap).
+    fn reserve_output(&self, requested: Option<i64>) -> Result<(i64, Option<i64>), String> {
         if !Self::is_bounded(self.max_output_tokens) {
-            return Ok(requested);
+            return Ok((0, requested.map(|n| n.max(0))));
         }
-        let rem = self.remaining_output.load(Ordering::SeqCst);
-        if rem <= 0 {
-            self.cancelled.store(true, Ordering::SeqCst);
-            return Err(format!(
-                "budget exceeded: max_output_tokens={} exceeded (used {})",
-                self.max_output_tokens,
-                self.max_output_tokens.saturating_sub(rem)
-            ));
+        loop {
+            let rem = self.remaining_output.load(Ordering::SeqCst);
+            if rem <= 0 {
+                self.cancelled.store(true, Ordering::SeqCst);
+                return Err(format!(
+                    "budget exceeded: max_output_tokens={} exceeded (used {})",
+                    self.max_output_tokens,
+                    self.max_output_tokens.saturating_sub(rem)
+                ));
+            }
+            let reserve = requested.unwrap_or(rem).max(0).min(rem);
+            if self
+                .remaining_output
+                .compare_exchange(rem, rem - reserve, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return Ok((reserve, Some(reserve)));
+            }
         }
-        Ok(Some(match requested {
-            Some(n) => n.min(rem),
-            None => rem,
-        }))
     }
-    pub fn observe_output(&self, completion_tokens: Option<i64>) {
-        if !Self::is_bounded(self.max_output_tokens) {
+    /// Reconcile a dispatched attempt's output reservation. Unused reservation
+    /// is released only when the provider reports usage; `None` keeps the full
+    /// reservation charged. Negative values clamp to zero and can never refund
+    /// more than this attempt reserved.
+    pub fn reconcile_output(&self, reserved: i64, actual: Option<i64>) {
+        if !Self::is_bounded(self.max_output_tokens) || reserved <= 0 {
             return;
         }
-        if let Some(ct) = completion_tokens {
-            // A negative or zero usage never refunds the output allowance.
-            let ct = ct.max(0);
-            Self::saturating_sub(&self.remaining_output, ct);
+        if let Some(actual) = actual {
+            let actual = actual.max(0);
+            if actual >= reserved {
+                Self::saturating_sub(&self.remaining_output, actual - reserved);
+            } else {
+                Self::saturating_add(&self.remaining_output, reserved - actual);
+            }
         }
     }
     /// True when the run must stop: a hard call reservation failed or actual
@@ -216,6 +272,45 @@ impl CallBudget {
     }
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+/// Atomic reservations for one provider attempt. Use `mark_dispatched`
+/// immediately before the provider request and `reconcile` after a response.
+/// Dropping an undispatched guard releases the call, output, and input charges.
+pub struct AttemptReservation<'a> {
+    budget: &'a CallBudget,
+    input_reserved: i64,
+    output_reserved: i64,
+    output_cap: Option<i64>,
+    dispatched: bool,
+    settled: bool,
+}
+
+impl AttemptReservation<'_> {
+    pub fn output_cap(&self) -> Option<i64> {
+        self.output_cap
+    }
+    pub fn mark_dispatched(&mut self) {
+        self.dispatched = true;
+    }
+    pub fn reconcile(mut self, prompt_tokens: Option<i64>, completion_tokens: Option<i64>) {
+        // Mark settled first so Drop cannot double-release after reconciliation.
+        self.settled = true;
+        self.budget
+            .reconcile_input(self.input_reserved, prompt_tokens);
+        self.budget
+            .reconcile_output(self.output_reserved, completion_tokens);
+    }
+}
+
+impl Drop for AttemptReservation<'_> {
+    fn drop(&mut self) {
+        if !self.dispatched && !self.settled {
+            self.budget.reconcile_output(self.output_reserved, Some(0));
+            self.budget.reconcile_input(self.input_reserved, Some(0));
+            self.budget.release_call();
+        }
     }
 }
 
@@ -412,20 +507,16 @@ impl ModelProvider for MockProvider {
         input: &AValue,
         schema: Option<&SchemaDecl>,
         _temperature: f64,
-        _max_output_tokens: Option<i64>,
+        max_output_tokens: Option<i64>,
         _timeout: Option<std::time::Duration>,
         budget: Option<&CallBudget>,
     ) -> Result<Completion, String> {
         let input_text = input.as_text();
-        let reservation = match budget {
-            Some(b) => Some(b.reserve_input_estimate(input_text.len() + 32)?),
-            None => None,
-        };
-        if let Some(b) = budget {
-            if let Err(e) = b.try_reserve_call() {
-                b.reconcile_input(reservation.unwrap_or(0), Some(0));
-                return Err(e);
-            }
+        let mut reservation = budget
+            .map(|b| b.begin_attempt(max_output_tokens.or(Some(512)), input_text.len() + 32))
+            .transpose()?;
+        if let Some(r) = reservation.as_mut() {
+            r.mark_dispatched();
         }
         let val = match schema {
             Some(sc) => {
@@ -451,9 +542,8 @@ impl ModelProvider for MockProvider {
         let raw = val.to_string();
         let ct = (raw.len() / 4).max(1) as i64;
         let pt = (input_text.len() / 4).max(1) as i64;
-        if let Some(b) = budget {
-            b.reconcile_input(reservation.unwrap_or(0), Some(pt));
-            b.observe_output(Some(ct));
+        if let Some(r) = reservation.take() {
+            r.reconcile(Some(pt), Some(ct));
         }
         Ok(Completion::new(
             AValue::from_json(&val),
@@ -470,15 +560,11 @@ impl ModelProvider for MockProvider {
         budget: Option<&CallBudget>,
     ) -> Result<Completion, String> {
         let input_text = input.as_text();
-        let reservation = match budget {
-            Some(b) => Some(b.reserve_input_estimate(input_text.len() + 32)?),
-            None => None,
-        };
-        if let Some(b) = budget {
-            if let Err(e) = b.try_reserve_call() {
-                b.reconcile_input(reservation.unwrap_or(0), Some(0));
-                return Err(e);
-            }
+        let mut reservation = budget
+            .map(|b| b.begin_attempt(Some(1), input_text.len() + 32))
+            .transpose()?;
+        if let Some(r) = reservation.as_mut() {
+            r.mark_dispatched();
         }
         let text = input.as_text().to_lowercase();
         let mut best = choices.first().cloned().unwrap_or_default();
@@ -511,9 +597,8 @@ impl ModelProvider for MockProvider {
             }
         }
         let pt = (input_text.len() / 4).max(1) as i64;
-        if let Some(b) = budget {
-            b.reconcile_input(reservation.unwrap_or(0), Some(pt));
-            b.observe_output(Some(1));
+        if let Some(r) = reservation.take() {
+            r.reconcile(Some(pt), Some(1));
         }
         Ok(Completion::new(
             AValue::Text(best.clone()),
@@ -767,31 +852,27 @@ impl ModelProvider for OpenAiProvider {
                             );
                         }
                     }
-                    let cap = match budget.map(|b| b.output_cap(requested_cap)).transpose() {
-                        Ok(Some(c)) => c,
-                        Ok(None) => requested_cap,
-                        Err(e) => return Err(e),
-                    };
-                    let input_charge = match budget {
-                        Some(b) => Some(b.reserve_input_estimate(input_chars)?),
+                    // Atomic per-attempt reservation: call -> max output -> estimated
+                    // input. Parallel siblings cannot share one output allowance.
+                    let mut reservation = match budget {
+                        Some(b) => Some(b.begin_attempt(requested_cap, input_chars)?),
                         None => None,
+                    };
+                    let cap = match &reservation {
+                        Some(r) => r.output_cap(),
+                        None => requested_cap,
                     };
                     let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
                     if remaining == Some(std::time::Duration::ZERO) {
-                        // No request is sent: release this attempt's prompt estimate.
-                        if let Some(b) = budget {
-                            b.reconcile_input(input_charge.unwrap_or(0), Some(0));
-                        }
+                        // No request is sent: dropping the undispatched guard
+                        // releases the call, output, and input charges.
+                        drop(reservation);
                         last_err =
                             "provider call timed out (workflow timeout budget exhausted)".into();
                         break;
                     }
-                    if let Some(b) = budget {
-                        if let Err(e) = b.try_reserve_call() {
-                            // Rejected before HTTP: the prompt charge must be released.
-                            b.reconcile_input(input_charge.unwrap_or(0), Some(0));
-                            return Err(e);
-                        }
+                    if let Some(r) = reservation.as_mut() {
+                        r.mark_dispatched();
                     }
                     calls += 1;
                     match self.complete_raw_mode(
@@ -805,15 +886,14 @@ impl ModelProvider for OpenAiProvider {
                         remaining,
                     ) {
                         Ok(r) => {
-                            if let Some(b) = budget {
-                                b.reconcile_input(input_charge.unwrap_or(0), r.1);
-                                b.observe_output(r.2);
+                            if let Some(res) = reservation.take() {
+                                res.reconcile(r.1, r.2);
                             }
                             ok = Some(r);
                             break;
                         }
-                        // Request was sent: keep the conservative estimate charged when
-                        // the provider fails without reporting usage.
+                        // Request was dispatched: dropping the guard keeps the
+                        // full conservative charges when no usage is reported.
                         Err(e) => last_err = e,
                     }
                 }
@@ -831,30 +911,26 @@ impl ModelProvider for OpenAiProvider {
                         );
                     }
                 }
-                let cap = match budget.map(|b| b.output_cap(eff_max)).transpose() {
-                    Ok(Some(c)) => c,
-                    Ok(None) => eff_max,
-                    Err(e) => return Err(e),
-                };
-                let input_charge = match budget {
-                    Some(b) => Some(b.reserve_input_estimate(input_chars)?),
+                let mut reservation = match budget {
+                    Some(b) => Some(b.begin_attempt(eff_max, input_chars)?),
                     None => None,
                 };
-                if let Some(b) = budget {
-                    if let Err(e) = b.try_reserve_call() {
-                        b.reconcile_input(input_charge.unwrap_or(0), Some(0));
-                        return Err(e);
-                    }
+                let cap = match &reservation {
+                    Some(r) => r.output_cap(),
+                    None => eff_max,
+                };
+                if let Some(r) = reservation.as_mut() {
+                    r.mark_dispatched();
                 }
                 calls += 1;
                 match self.complete_raw(&system, &user, temperature, cap, true, timeout) {
                     Ok(r) => {
-                        if let Some(b) = budget {
-                            b.reconcile_input(input_charge.unwrap_or(0), r.1);
-                            b.observe_output(r.2);
+                        if let Some(res) = reservation.take() {
+                            res.reconcile(r.1, r.2);
                         }
                         Ok(r)
                     }
+                    // Dispatched without usage: keep conservative charges.
                     Err(e) => Err(e),
                 }
             }
@@ -886,47 +962,27 @@ impl ModelProvider for OpenAiProvider {
             AValue::Text(s) => s.clone(),
             other => other.to_json().to_string(),
         };
-        let input_charge = match budget {
-            Some(b) => Some(b.reserve_input_estimate(system.len() + user.len() + 32)?),
+        let mut reservation = match budget {
+            Some(b) => Some(b.begin_attempt(Some(64), system.len() + user.len() + 32)?),
             None => None,
         };
-        if let Some(b) = budget {
-            if b.is_cancelled() {
-                b.reconcile_input(input_charge.unwrap_or(0), Some(0));
-                return Err(
-                    "budget exceeded: workflow cancelled by a parallel budget failure".to_string(),
-                );
-            }
-        }
-        let cap = match budget.map(|b| b.output_cap(Some(64))).transpose() {
-            Ok(Some(c)) => c,
-            Ok(None) => Some(64),
-            Err(e) => {
-                if let Some(b) = budget {
-                    b.reconcile_input(input_charge.unwrap_or(0), Some(0));
-                }
-                return Err(e);
-            }
+        let cap = match &reservation {
+            Some(r) => r.output_cap(),
+            None => Some(64),
         };
-        if let Some(b) = budget {
-            if let Err(e) = b.try_reserve_call() {
-                b.reconcile_input(input_charge.unwrap_or(0), Some(0));
-                return Err(e);
-            }
+        if let Some(r) = reservation.as_mut() {
+            r.mark_dispatched();
         }
         let (content, pt, ct, ttft_ms, gen_ms, calls) =
             match self.complete_raw(&system, &user, 0.0, cap, false, timeout) {
                 Ok(x) => x,
                 Err(e) => {
-                    if let Some(b) = budget {
-                        b.reconcile_input(input_charge.unwrap_or(0), None);
-                    }
+                    // Dispatched without usage: keep conservative charges.
                     return Err(e);
                 }
             };
-        if let Some(b) = budget {
-            b.reconcile_input(input_charge.unwrap_or(0), pt);
-            b.observe_output(ct);
+        if let Some(res) = reservation.take() {
+            res.reconcile(pt, ct);
         }
         let txt = content.trim().trim_matches('"').trim().to_string();
         let chosen = choices
@@ -1217,17 +1273,127 @@ mod tests {
             "budget was fabricated"
         );
 
-        b.observe_output(Some(-1000));
+        // Negative reported completion usage clamps to 0: reconciliation can
+        // release at most this attempt's reservation, never raise the cap.
+        let b = CallBudget::new(10, 100, 10);
+        let mut r = b.begin_attempt(Some(10), 4).unwrap();
+        assert_eq!(r.output_cap(), Some(10));
+        r.mark_dispatched();
+        r.reconcile(Some(1), Some(-1000));
+        let r2 = b.begin_attempt(Some(10), 4).unwrap();
         assert_eq!(
-            b.output_cap(None).unwrap(),
+            r2.output_cap(),
             Some(10),
-            "negative completion usage must not raise the output cap"
+            "negative usage must not raise the output allowance above the max"
         );
-        b.observe_output(None);
+        drop(r2);
+
+        // Missing completion usage keeps the whole reservation charged.
+        let b = CallBudget::new(10, 100, 10);
+        let mut r = b.begin_attempt(Some(10), 4).unwrap();
+        r.mark_dispatched();
+        r.reconcile(Some(1), None);
+        let err = b
+            .begin_attempt(Some(1), 4)
+            .err()
+            .expect("missing usage must keep the output reservation charged");
+        assert!(err.contains("max_output_tokens=10"), "{}", err);
+    }
+
+    #[test]
+    fn output_reservation_is_atomic_and_rolls_back_when_undispatched() {
+        // A held reservation blocks a concurrent sibling immediately, before
+        // any response or reconciliation.
+        let b = CallBudget::new(10, 10_000, 100);
+        let mut first = b.begin_attempt(Some(100), 4).unwrap();
+        assert_eq!(first.output_cap(), Some(100));
+        let err = b
+            .begin_attempt(Some(100), 4)
+            .err()
+            .expect("second attempt must not share the same output allowance");
+        assert!(err.contains("max_output_tokens=100"), "{}", err);
+        first.mark_dispatched();
+        first.reconcile(Some(1), Some(30));
+
+        // Unused reservation is released on reconciliation (fresh budget: the
+        // sibling failure above correctly latches workflow cancellation).
+        let b = CallBudget::new(10, 10_000, 100);
+        let mut first = b.begin_attempt(Some(100), 4).unwrap();
+        first.mark_dispatched();
+        first.reconcile(Some(1), Some(30));
+        let mut second = b.begin_attempt(Some(70), 4).unwrap();
+        assert_eq!(second.output_cap(), Some(70));
+        second.mark_dispatched();
+        second.reconcile(Some(1), Some(70));
+        assert_eq!(b.used_calls(), 2);
+
+        // Dropping before dispatch releases call + output + input charges.
+        let b = CallBudget::new(10, 10_000, 100);
+        let guard = b.begin_attempt(Some(100), 400).unwrap();
+        assert_eq!(b.used_calls(), 1);
+        drop(guard);
         assert_eq!(
-            b.output_cap(None).unwrap(),
-            Some(10),
-            "missing usage must keep the allowance unchanged"
+            b.used_calls(),
+            0,
+            "undispatched attempt must release its call"
         );
+        let mut retry = b.begin_attempt(Some(100), 4).unwrap();
+        assert_eq!(retry.output_cap(), Some(100));
+        retry.mark_dispatched();
+        retry.reconcile(Some(1), Some(100));
+
+        // Input-estimate failure rolls back the call and output reservations.
+        let b = CallBudget::new(10, 10, 100);
+        assert!(b.begin_attempt(Some(100), 400).is_err());
+        assert_eq!(b.used_calls(), 0, "failed attempt must release its call");
+        assert_eq!(
+            b.reserve_output(Some(100)).unwrap(),
+            (100, Some(100)),
+            "failed attempt must release its output reservation"
+        );
+    }
+
+    #[test]
+    fn concurrent_attempts_cannot_overspend_output_budget() {
+        use std::sync::{Arc, Barrier};
+        let budget = Arc::new(CallBudget::new(10, 10_000, 100));
+        let barrier = Arc::new(Barrier::new(4));
+        let outcomes: Vec<Result<Option<i64>, String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let budget = budget.clone();
+                    let barrier = barrier.clone();
+                    scope.spawn(move || {
+                        let (outcome, _hold) = match budget.begin_attempt(Some(100), 4) {
+                            Ok(r) => (Ok(r.output_cap()), Some(r)),
+                            Err(e) => (Err(e), None),
+                        };
+                        // Hold any successful reservation until every sibling
+                        // has attempted, so contention is deterministic.
+                        barrier.wait();
+                        let _ = &_hold;
+                        outcome
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let successes = outcomes.iter().filter(|r| r.is_ok()).count();
+        let failures = outcomes.iter().filter(|r| r.is_err()).count();
+        assert_eq!(successes + failures, 4);
+        assert_eq!(
+            successes, 1,
+            "exactly one attempt may hold the 100-token output budget: {:?}",
+            outcomes
+        );
+        assert_eq!(failures, 3);
+        for r in outcomes.iter().filter_map(|r| r.as_ref().err()) {
+            assert!(
+                r.contains("max_output_tokens=100")
+                    || r.contains("cancelled by a parallel budget failure"),
+                "{}",
+                r
+            );
+        }
     }
 }

@@ -17,13 +17,17 @@
 ## Budgets and untrusted data
 
 - **Budgets as security bounds:** timeout, max model calls, max input/output
-  tokens are enforced. Calls and prompt-token estimates are reserved *before*
-  each provider HTTP attempt (a retry reserves the resent prompt again), the
-  provider's `max_tokens` is capped by the remaining output allowance, and
-  parallel siblings are cancelled before their next call. Actual usage is
-  reconciled after the response; missing usage keeps the estimate charged.
-  The prompt estimate is `chars/4`, not a tokenizer, and `max_tokens` is a
-  request parameter that a backend may ignore.
+  tokens are enforced. Before each provider HTTP attempt one atomic reservation
+  takes (1) one call, (2) the attempt's maximum output tokens, and (3) a
+  prompt-token estimate; a retry reserves all three again. Parallel siblings
+  therefore cannot spend the same output allowance twice, and an attempt that
+  cannot reserve is never sent. Actual usage is reconciled after the response
+  and unused output reservation is released; a dispatched attempt that fails
+  without usage keeps its conservative charges. Budget scope is a single
+  workflow run — there is no shared cross-process budget yet. Prompt-token
+  enforcement is **estimate-based** (`chars/4`, not the backend tokenizer), and
+  `max_tokens` is a request parameter that a backend may ignore (reconciliation
+  then fails the run rather than silently absorbing the overspend).
 - **Untrusted inputs:** model output is validated against the declared schema
   locally (missing/wrong-type/unexpected fields rejected). Tool/model output
   is treated as data, not instructions.

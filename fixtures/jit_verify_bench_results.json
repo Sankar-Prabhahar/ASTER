@@ -146,25 +146,31 @@
   },
   "mcnemar_correct": {
     "ASTER_JIT_vs_ASTER_VERIFIED": {
+      "test": "exact two-sided McNemar (binomial on discordant pairs, doubled tail capped at 1)",
       "both": 100,
       "only_a": 5,
       "only_b": 1,
       "neither": 46,
-      "p_exact": 0.109375
+      "p_exact_two_sided": 0.21875,
+      "p_exact_one_sided_favoring_a": 0.109375
     },
     "ASTER_JIT_VERIFY_vs_ASTER_VERIFIED": {
+      "test": "exact two-sided McNemar (binomial on discordant pairs, doubled tail capped at 1)",
       "both": 101,
       "only_a": 5,
       "only_b": 0,
       "neither": 46,
-      "p_exact": 0.03125
+      "p_exact_two_sided": 0.0625,
+      "p_exact_one_sided_favoring_a": 0.03125
     },
     "RAW_GRAMMAR_vs_ASTER_VERIFIED": {
+      "test": "exact two-sided McNemar (binomial on discordant pairs, doubled tail capped at 1)",
       "both": 101,
       "only_a": 0,
       "only_b": 0,
       "neither": 51,
-      "p_exact": 1.0
+      "p_exact_two_sided": 1.0,
+      "p_exact_one_sided_favoring_a": 1.0
     }
   },
   "rows": [
@@ -11789,5 +11795,6 @@
       "correct": true
     }
   ],
-  "verdict_vs_preset_margin": "PASS: JIT+verify 69.7% vs ASTER verified 66.4% (loss -3.3pts vs preset 5pts)"
+  "verdict_vs_preset_margin": "PASS: JIT+verify 69.7% vs ASTER verified 66.4% (loss -3.3pts vs preset 5pts)",
+  "mcnemar_correction": "2026-12-18: p-values recomputed from the unchanged rows. The original run stored one-sided exact tails under the ambiguous key p_exact (0.109375 for 5/1 discordances; 0.03125 for 5/0). Two-sided exact values are 0.21875 and 0.0625. Directional counts were always only_a/only_b as recorded."
 }
