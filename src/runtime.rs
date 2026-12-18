@@ -254,8 +254,32 @@ pub fn execute(
             }
             let text = serde_json::to_string_pretty(&cj)
                 .map_err(|e| format!("cannot serialize checkpoint: {}", e))?;
-            std::fs::write(path, text)
-                .map_err(|e| format!("cannot write checkpoint {}: {}", path.display(), e))
+            // Atomic publish: write+sync a sibling temp file, then rename over
+            // the destination. A crash mid-write can never leave a truncated
+            // checkpoint at `path` (at worst an orphaned temp file).
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let tmp_path = path.with_extension(format!("tmp-{}-{}", std::process::id(), nanos));
+            let write_tmp = (|| -> Result<(), String> {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp_path)
+                    .map_err(|e| format!("cannot write checkpoint {}: {}", path.display(), e))?;
+                f.write_all(text.as_bytes())
+                    .map_err(|e| format!("cannot write checkpoint {}: {}", path.display(), e))?;
+                f.sync_all()
+                    .map_err(|e| format!("cannot write checkpoint {}: {}", path.display(), e))?;
+                Ok(())
+            })();
+            if let Err(e) = write_tmp {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(e);
+            }
+            std::fs::rename(&tmp_path, path).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp_path);
+                format!("cannot write checkpoint {}: {}", path.display(), e)
+            })
         };
 
     let mut env: BTreeMap<String, Value> = BTreeMap::new();

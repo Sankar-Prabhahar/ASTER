@@ -421,9 +421,16 @@ fn infer_expr_type(e: &Expr, env: &BTreeMap<String, TypeExpr>, p: &Program) -> T
             }
             TypeExpr::named("Json")
         }
-        Expr::Call(n, _) => match n.as_str() {
-            "length" | "parse_int" | "clamp_int" | "count_words" | "abs" | "min" | "max" => {
-                TypeExpr::named("Int")
+        Expr::Call(n, args) => match n.as_str() {
+            "length" | "parse_int" | "clamp_int" | "count_words" => TypeExpr::named("Int"),
+            // min/max/abs preserve Float-ness of their first argument (runtime
+            // returns Float for float inputs instead of truncating to Int).
+            "min" | "max" | "abs" => {
+                let first_is_float = args
+                    .first()
+                    .map(|a| infer_expr_type(a, env, p).base() == "Float")
+                    .unwrap_or(false);
+                TypeExpr::named(if first_is_float { "Float" } else { "Int" })
             }
             "parse_float" => TypeExpr::named("Float"),
             "contains" => TypeExpr::named("Bool"),

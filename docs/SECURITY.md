@@ -58,8 +58,12 @@ expose it directly to a network.
 - **Request limits:** request bodies are capped at 8 MiB (`413`), socket
   reads/writes have a 15 s timeout so a stalled client cannot hold a handler
   thread forever, and malformed requests get a JSON error rather than a panic.
-- **Residual risks:** each connection still gets an unbounded OS thread; there
-  is no connection-count limit, rate limit, or multi-user isolation. The `/run`
+- **Connection limit:** at most `ASTER_DAEMON_MAX_CONNECTIONS` (default 64)
+  handler threads run concurrently; excess connections are refused immediately
+  with `503` (no thread spawned). Setting the variable to a non-positive or
+  non-integer value is a startup error. There is still no per-client rate limit
+  or multi-user isolation.
+- **Residual risks:** the `/run`
   request accepts a `file` field and will read a local path (subject to the
   token gate); untrusted callers should not be given the token. These are
   documented limits, not silent guarantees.
@@ -70,13 +74,14 @@ The audit suite includes a deterministic mutation property test over parser and
 checker inputs (300 mutants), ten malformed-provider response classes (invalid
 JSON, missing/empty choices, null content, wrong usage types, 100 KB content),
 tool registry/approval enforcement, truncated and tampered checkpoints,
-concurrent checkpoint writes, a 100-run mock soak, and a real-daemon test for
-missing/wrong/correct bearer tokens. These are deterministic regression tests,
+concurrent checkpoint writes, a 100-run mock soak, a real-daemon test for
+missing/wrong/correct bearer tokens, and a daemon connection-limit test (503 at
+cap, slots freed on disconnect). These are deterministic regression tests,
 not coverage-guided fuzzing, a long-duration soak, or a penetration test. See
 `docs/AUDIT.md` for commands and the honest residual-gap list.
 
 Threats deferred to later phases: MCP server trust/authorization flows,
 prompt-injection defenses beyond schema validation, multi-user cache isolation
 (inference caching is not enabled by default in v0.6; pure-compute cache keys
-include expression + bound input values), native TLS, and connection/rate
+include expression + bound input values), native TLS, and per-client rate
 limiting.

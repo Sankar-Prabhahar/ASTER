@@ -97,7 +97,11 @@ CLOSERS = {
     "test": ["Kind regards.", "Awaiting your reply.", "Looking forward to your response.", "Please advise.", "Yours faithfully."],
 }
 
-rng = random.Random(20261218)
+import os
+
+# ASTER_DS_SEED selects a fresh partition draw (same template universe);
+# default reproduces the committed fixtures/dataset1740.jsonl exactly.
+rng = random.Random(int(os.environ.get("ASTER_DS_SEED", "20261218")))
 
 
 def fill(t):
@@ -177,7 +181,9 @@ for a in OPENERS:
             raise RuntimeError(f"closer leak {a}/{b}")
 
 rng.shuffle(rows)
-out = ROOT / "fixtures" / "dataset1740.jsonl"
+out = Path(os.environ.get("ASTER_DS_OUT", str(ROOT / "fixtures" / "dataset1740.jsonl")))
+if not out.is_absolute():
+    out = ROOT / out
 out.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
 print(f"wrote {len(rows)} -> {out}")
 print("splits:", Counter(r["split"] for r in rows))

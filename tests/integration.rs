@@ -2437,6 +2437,15 @@ workflow w(x: Text) -> T {
         );
     }
     assert_eq!(paths.len(), 8);
+    // Atomic publish: no temp files remain after successful checkpoint writes.
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().to_string();
+        assert!(
+            !name.contains(".tmp-"),
+            "leftover atomic-write temp file: {}",
+            name
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2471,6 +2480,76 @@ workflow w(x: Text) -> T {
             i
         );
     }
+}
+
+#[test]
+fn security_daemon_limits_concurrent_connections() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let bin = env!("CARGO_BIN_EXE_aster");
+    let mut child = Command::new(bin)
+        .args(["serve", "--port", &port.to_string(), "--mock"])
+        .env("ASTER_DAEMON_MAX_CONNECTIONS", "2")
+        .env_remove("ASTER_DAEMON_TOKEN")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let health = |port: u16| -> Option<String> {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+        s.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .ok()?;
+        s.write_all(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+            .ok()?;
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        Some(resp)
+    };
+    let mut up = false;
+    for _ in 0..100 {
+        if health(port).is_some_and(|h| h.contains("200")) {
+            up = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert!(up, "daemon did not become healthy");
+
+    // Hold both handler slots with stalled partial requests.
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(b"GET /health HTTP/1.1\r\n").unwrap();
+        s.flush().unwrap();
+        held.push(s);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let third = health(port).unwrap_or_default();
+    assert!(
+        third.contains("503"),
+        "third concurrent connection must be refused with 503, got: {}",
+        third
+    );
+
+    // Releasing held connections frees slots again.
+    drop(held);
+    let mut recovered = false;
+    for _ in 0..60 {
+        if health(port).is_some_and(|h| h.contains("200") && !h.contains("503")) {
+            recovered = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        recovered,
+        "daemon must accept connections again after slots free up"
+    );
 }
 
 #[test]

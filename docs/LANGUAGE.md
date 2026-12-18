@@ -69,7 +69,12 @@ Full effect set reserved: `StateMutation`, `Random`.
 to_text clamp_int count_words`. Unknown builtins are compile errors.
 Arithmetic is checked: integer overflow, division by zero, non-finite float
 results and inverted `clamp_int` bounds are runtime errors, not silent zeros.
-`+` on `Text` concatenates; `- * /` require numeric operands.
+`+` on `Text` concatenates; `- * /` require numeric operands. Ordering
+comparisons (`< <= > >=`) also require numeric operands (integers compare
+exactly, beyond f64 precision); `==`/`!=` are total. `&&`/`||` short-circuit.
+`parse_int`/`parse_float` error on invalid or non-finite input (never silently
+0). `min`/`max`/`abs` preserve `Float` for float arguments (the checker types
+them accordingly) and error on non-numeric arguments.
 
 ## Routing and caching (v0.3.0; daemon cache v0.6)
 

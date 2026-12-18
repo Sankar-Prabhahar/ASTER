@@ -25,14 +25,16 @@ and 0/23 false-deterministic on test, but collection cost makes it net-negative 
 ≈2,000 requests and the split is template-mixed. A fourth (7.4) added daemon token
 auth and deterministic security regression tests. A fifth (7.5) ran the controlling
 template-disjoint evaluation (dataset1740, unseen families + stress subtypes, predeclared
-criteria): **certification correctly refused the learned rules** (calibration error 45% at
-τ=2, driven by generic-token overfit), deterministic coverage on unseen families was 0%,
-and the success condition was **not met** — while also correcting the earlier McNemar
-p-values to exact two-sided form. Output budgets became fully atomic per-attempt
-reservations (7.1), and certification metadata/runtime enforcement became first-class.
-ASTER is a runtime with useful safety and determinism features, not a model-accuracy
-improvement — and, on current evidence, not yet a generalizing deterministic accelerator
-on unseen phrasing.
+criteria) across three fresh draws: certification correctly refused the learned rules in
+v1 (45% calibration error, generic-token overfit) and the redundant train gate refused in
+v2; after tokenizer hardening and making independent calibration the single binding gate,
+**v3 met all predeclared criteria** (certified bound 1.58%, 20.0% deterministic coverage on
+unseen families, 0/48 false-deterministic, accuracy within margin) — while also correcting
+the earlier McNemar p-values to exact two-sided form. Output budgets became fully atomic
+per-attempt reservations (7.1), certification metadata/runtime enforcement became
+first-class, and numeric/checkpoint/daemon rough edges were fixed. ASTER is a runtime with
+useful safety and determinism features, not a model-accuracy improvement; its deterministic
+acceleration is real but draw-sensitive and net-negative below ≈1,500 requests.
 
 ---
 
@@ -45,7 +47,7 @@ was built separately; both binaries were exercised with identical inputs.
 |---|---|---|
 | `cargo fmt --check` | pass | pass |
 | `cargo clippy --all-targets -- -D warnings` | pass | pass |
-| `cargo test --release` | 20 integration tests, 0 unit | 45 integration + 10 unit = 55, all pass |
+| `cargo test --release` | 20 integration tests, 0 unit | 46 integration + 11 unit = 57, all pass |
 | Release build | pass | pass |
 
 The fresh real-model benchmark committed at `ff5a00c` was **not** rerun for this audit:
@@ -252,7 +254,7 @@ the honest limitations above. This audit report is linked from the README.
 | Output cap sent to provider | workflow cap not applied | `max_tokens = min(remaining, cap)` |
 | Provider response without `usage` | uncharged | prompt estimate stays charged |
 | 1 GB declared daemon body | unbounded read | 413 at 8 MiB cap |
-| Tests | 20 | 55 (45 integration + 10 unit) |
+| Tests | 20 | 57 (46 integration + 11 unit) |
 
 ---
 
@@ -276,20 +278,26 @@ These are real and should stay on the roadmap. None of them invalidates the fixe
    showed SmolLM2-360M reporting confidence 1.0 on garbage; validation-failure
    escalation is the reliable trigger. `min_confidence` now fails loudly at compile time
    when it cannot work, but it does not make a weak model trustworthy.
-4. **JIT/learned execution does not yet generalize to unseen templates (7.5).** Rules
-   are learned only from `confirmed` traces, but on the template-disjoint protocol the
-   learned keyword classifier failed calibration badly (45% accepted error at τ=2) and
-   certification correctly refused at 0% deterministic coverage. The certification
-   statistics (Clopper–Pearson UCB) are only as meaningful as the calibration sample and
-   its distribution; a passing bound on one template mix does not transfer to unseen
-   families (compare 7.3 vs 7.5).
+4. **JIT/learned execution is draw-sensitive (7.5).** Rules are learned only from
+   `confirmed` traces. Across three fresh template-disjoint draws with identical
+   predeclared criteria: v1 refused at certification (45% calibration error at τ=2,
+   generic-token overfit), v2 refused at the learn gate (15/15 in-sample, Wilson CI
+   0.796 < old 0.80 gate), v3 certified (bound 1.58%, 20.0% deterministic coverage on
+   unseen test families, 0/48 false-deterministic). The certification statistics
+   (Clopper–Pearson UCB) are only as meaningful as the calibration sample and its
+   distribution; a passing bound on one draw does not guarantee the next.
 5. **Semantic cache is lexical, daemon-only, and unbenchmarked in this audit.** It uses
    Jaccard token similarity with adaptive thresholds, schema validation, and sampled
    verification; it is not embedding-based. No accuracy claim is made here.
-6. **Smaller confirmed rough edges:** `parse_int`/`parse_float` still return 0 on bad
-   input; `min`/`max` coerce via `as_i64` (truncating Floats); comparisons on
-   non-numeric operands return false rather than an error; `&&`/`||` behavior was not
-   audited; the daemon has no authentication/TLS and is local-only by design.
+6. **Smaller confirmed rough edges (fixed in the improvement pass):**
+   `parse_int`/`parse_float` now fail loudly on invalid/non-finite input instead of
+   returning 0; `min`/`max`/`abs` preserve Float (checker and runtime agree) instead of
+   truncating through `as_i64`, and reject non-numeric/empty arguments; ordering
+   comparisons error on non-numeric operands (==/!= stay total) and compare integers
+   exactly beyond 2^53; `&&`/`||` were verified to short-circuit and are now pinned by
+   tests; checkpoint writes are atomic (temp+sync+rename). The daemon still has no
+   TLS and is local-only by design, but now bounds concurrent handlers
+   (`ASTER_DAEMON_MAX_CONNECTIONS`, default 64, excess → 503).
 7. **Security testing is not a pentest.** Section 7.4 adds deterministic regression
    tests (300 parser/checker mutants, ten malformed-provider classes, tampered
    checkpoints, a 100-run mock soak), but there is still no coverage-guided fuzzing,
@@ -640,6 +648,58 @@ this test set (measured-once protocol); even with those tokens removed, calibrat
 still have refused (τ=1 error rate remains ≈15%). Whether the hardened learner retains
 useful coverage requires a fresh predeclared run on a new test draw.
 
+**Fresh draw v2 (seed 424242, `fixtures/dataset1740_v2.jsonl`, hardened tokenizer +
+provider pooling + provider cache):** same predeclared criteria, new partition (disjointness
+re-verified). Collection 171/300 succeeded (192.2 s; total compile 233.3 s). This time
+learning itself refused before certification: the train self-check was 15/15 correct but
+its Wilson CI lower bound (0.796) fell just under the arbitrary 0.80 train-gate threshold,
+so no rules were produced and deterministic coverage was again 0/240. Test arms (for the
+record): RAW 149/240 (62.1%, mean 509 ms), VERIFIED 137 (57.1%, 98.6% precision, 101
+refused), JIT 148 (61.7%, 520 ms), JIT_VERIFY 138 (57.5%, 98.6% precision, 100 refused);
+all validity-of-returned 100%. ASTER_JIT was +2.1% mean latency vs RAW in the same run —
+connection pooling did not overcome generation-dominated latency, and no speed claim over
+raw llama.cpp is made from either draw.
+
+**Gate redesign (before v3).** The train reliability gate duplicated certification with an
+uncalibrated threshold on in-sample data. It is now a degenerate-only guard (Wilson CI
+lower ≥ 0.50); the binding guarantee remains fixed-sequence certification on independent
+calibration. A third fresh draw (seed 777777) under identical criteria evaluates this
+design; its result is reported in BENCHMARKS.md and does not alter the v1/v2 records.
+
+**Fresh draw v3 (seed 777777, `fixtures/dataset1740_v3.jsonl`) — SUCCESS CONDITION MET.**
+Collection 198/300 (217.7 s; total compile 262.7 s), trained_on=198. Certification passed at
+the first fixed-sequence threshold: τ=2, calibration accepted 188, errors 0,
+`certified_error_upper_bound`=1.58%, `certified_coverage`=18.8% (n=1000, 95% confidence level,
+rule/calibration hashes recorded in the fixture). Test 240:
+
+| Arm | Correct | Precision/cov./refused | Deterministic | True calls | Mean/p50/p95 ms |
+|---|---|---|---|---|---|
+| RAW_GRAMMAR | 141 (58.8%) | 58.8% / 100% / 0 | 0 | 240 | 592/567/821 |
+| ASTER_VERIFIED | 126 (52.5%) | 99.2% / 52.9% / 113 | 0 | 240 | 588/548/816 |
+| ASTER_JIT | 152 (63.3%) | 63.3% / 100% / 0 | 54 (22.5%), 0 errors | 186 | 459/514/779 |
+| ASTER_JIT_VERIFY | 136 (56.7%) | 99.3% / 57.1% / 103 | 48 (20.0%), 0 errors | 192 | 451/497/796 |
+
+Validity of returned was 100% in all arms (0 invalid returns); VERIFIED/JIT_VERIFY each
+returned 1 false accept. Exact two-sided McNemar: JIT_VERIFY vs VERIFIED both 125,
+only-JIT_VERIFY **11**, only-verified **1**, neither 103, p=0.0063; JIT vs RAW both 138,
+only-JIT **14**, only-raw **3**, neither 85, p=0.0127; JIT_VERIFY vs RAW both 124,
+only-JIT_VERIFY **12**, only-raw **17**, neither 87, p=0.458. Attribution: on the 54
+deterministic JIT rows (mean 17.6 ms vs 586.8 ms fallback), raw grammar was correct on 41
+and verified mode returned only 37 (17 deterministic-correct rows had been refused) — the
+certified rules both avoided calls and corrected 13 raw-wrong answers. Deterministic
+coverage by subtype (JIT): regular 21.9%, negation 40%, paraphrase 50%, short 12.5%,
+typo/multi-intent 0%.
+
+Economics remain negative at benchmark scale: 48–54 calls saved against 300 collection
+requests (collection-only break-even ≈1,500 requests at 0.20 calls saved/request; wall-clock
+break-even vs raw ≈1,900 requests at the measured mean saving). The test-set descriptive
+CP95 upper bound for 0/48 false-deterministic is 6.05% (the ≤5% claim rests on calibration
+0/188, bound 1.58%). Caveats: same finite template universe across draws (partitions differ;
+stress templates are hand-authored and were seen by the developer during diagnosis of v1),
+single backend/model, and draw sensitivity is itself a finding — v1 refused at
+certification, v2 at the learn gate, v3 certified. Generalization evidence is therefore
+“possible under this protocol with the hardened learner”, not a blanket guarantee.
+
 ### 7.6 Research positioning (what is and is not novel)
 
 **Source caveat.** The works named by the requester — an October 2026 EMNLP survey on
@@ -695,11 +755,11 @@ builds are rejected). Before a 1.0 claim:
 2. ~~Add per-call budget reservation so a provider chain cannot overspend.~~ Done
    (section 7.1), including atomic output reservations under concurrency, rollback,
    reconciliation, and hostile-usage clamping. Cross-process shared budgets remain future work.
-3. ~~Run a template-disjoint JIT evaluation~~ Done (7.5, dataset1740): certification
-   refused the current learner (0% deterministic coverage on unseen families) — the
-   evaluation discharged the evidence gap with a negative result. Remaining: improve
-   feature generalization (token hygiene landed, unevaluated) and rerun under a fresh
-   predeclared protocol on a new test draw; never tune on the measured test set.
+3. ~~Run a template-disjoint JIT evaluation~~ Done (7.5): v1/v2 refused (certification /
+   learn gate), v3 met all predeclared criteria on a fresh draw (20.0% deterministic
+   coverage, 0/48 false-deterministic). Remaining: larger and truly external template
+   universes (current draws share one hand-authored pool), break-even below ≈1,500
+   requests, and draw-sensitivity monitoring; never tune on a measured test set.
 4. ~~Fuzz the lexer/parser and add a daemon auth story~~ Deterministic mutation tests,
    malformed-provider tests, and Bearer-token daemon auth landed (7.4); coverage-guided
    fuzzing, a long soak, connection limiting, and native TLS remain open.

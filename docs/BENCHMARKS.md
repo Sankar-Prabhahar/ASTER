@@ -412,6 +412,42 @@ no LearnedInfer node (verify: Input/Compute/Infer/Verify/Return).
   quote the template-mixed dataset600 numbers (above) as generalization; on unseen
   families the current learner certifies nothing.
 
+### Fresh draws v2/v3 (same criteria, new partitions)
+
+**v2 (seed 424242, hardened tokenizer + pooled provider):** collection 171/300, compile
+233.3 s. Learning refused at the train reliability gate (15/15 in-sample, Wilson CI 0.796 <
+old 0.80 threshold) before certification; deterministic coverage 0/240. Arms: RAW 149/240
+(62.1%, mean/p50/p95 509/471/689 ms), VERIFIED 137 (57.1%, 98.6% precision, 101 refused),
+JIT 148 (61.7%, 520/478/700), JIT_VERIFY 138 (57.5%, 98.6%, 100 refused); validity of
+returned 100% everywhere. ASTER_JIT was +2.1% mean latency vs RAW — pooling does not beat
+generation time. Fixture: `fixtures/template_disjoint_bench_results_v2.json`.
+
+**v3 (seed 777777, single binding gate = independent certification): SUCCESS — all
+predeclared criteria met.** Collection 198/300 (217.7 s), optimize 21.5+23.5 s, total
+262.7 s; trained_on=198. Certification at τ=2: accepted 188, errors 0,
+`certified_error_upper_bound` 1.58% ≤ 5%, `certified_coverage` 18.8% (calibration n=1000).
+
+| Arm | Correct | Precision | Coverage | Refused | Deterministic (errors) | True calls | Mean/p50/p95 ms |
+|---|---|---|---|---|---|---|---|
+| RAW_GRAMMAR | 141/240 (58.8%) | 58.8% | 100% | 0 | 0 | 240 | 592/567/821 |
+| ASTER_VERIFIED | 126/240 (52.5%) | 99.2% | 52.9% | 113 | 0 | 240 | 588/548/816 |
+| ASTER_JIT | 152/240 (63.3%) | 63.3% | 100% | 0 | 54 (0) | 186 | 459/514/779 |
+| ASTER_JIT_VERIFY | 136/240 (56.7%) | 99.3% | 57.1% | 103 | 48 (0) | 192 | 451/497/796 |
+
+Validity of returned 100% all arms (0 invalid returns); VERIFIED/JIT_VERIFY returned 1
+false accept each. Exact two-sided McNemar: JIT_VERIFY vs VERIFIED 125/**11**/**1**/103,
+p=0.0063; JIT vs RAW 138/**14**/**3**/85, p=0.0127; JIT_VERIFY vs RAW 124/**12**/**17**/87,
+p=0.458. On deterministic JIT rows raw was correct 41/54 (rules corrected 13 raw-wrong
+answers) at 17.6 ms mean vs 586.8 ms fallback. Deterministic coverage by subtype (JIT):
+regular 21.9%, negation 40%, paraphrase 50%, short 12.5%, typo 0%, multi-intent 0%.
+Test descriptive CP95 upper for 0/48 false-deterministic: 6.05% (≤5% claim rests on
+calibration 0/188). Economics: 0.20 calls saved/request ⇒ collection-only break-even
+1,500 requests (wall-clock ≈1,900 vs raw at measured mean saving); at N=240 the run is
+net-negative by ≈252 calls before optimize holdout calls. Caveats: one template universe
+across draws, hand-authored stress templates seen during v1 diagnosis, single
+model/backend, and v1/v2 refusals show draw sensitivity. Fixture:
+`fixtures/template_disjoint_bench_results_v3.json`.
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +

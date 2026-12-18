@@ -1609,7 +1609,29 @@ struct DaemonState {
     auth_token: Option<String>,
 }
 
+struct ConnGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 fn serve(port: u16, mock_default: bool) -> Result<u8> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Bound concurrent connection handlers (one OS thread each): a flood of
+    // stalled local clients must not grow threads without limit. Excess
+    // connections get an immediate 503 instead of a handler thread.
+    let max_connections: usize = match std::env::var("ASTER_DAEMON_MAX_CONNECTIONS") {
+        Ok(v) => match v.trim().parse::<usize>() {
+            Ok(0) | Err(_) => anyhow::bail!(
+                "ASTER_DAEMON_MAX_CONNECTIONS must be a positive integer, got {:?}",
+                v
+            ),
+            Ok(n) => n,
+        },
+        Err(_) => 64,
+    };
+    let active = Arc::new(AtomicUsize::new(0));
     let auth_token = match std::env::var("ASTER_DAEMON_TOKEN") {
         Ok(t) if t.is_empty() => {
             anyhow::bail!(
@@ -1628,18 +1650,27 @@ fn serve(port: u16, mock_default: bool) -> Result<u8> {
         auth_token,
     });
     println!(
-        "aster daemon listening on http://127.0.0.1:{} (mock_default={}, auth={})",
+        "aster daemon listening on http://127.0.0.1:{} (mock_default={}, auth={}, max_connections={})",
         port,
         mock_default,
         if state.auth_token.is_some() {
             "bearer-token"
         } else {
             "none"
-        }
+        },
+        max_connections
     );
     for stream in listener.incoming() {
         match stream {
-            Ok(s) => {
+            Ok(mut s) => {
+                if active.fetch_add(1, Ordering::SeqCst) + 1 > max_connections {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    continue;
+                }
                 // A stalled local client must not hold a handler thread forever.
                 // These are per-read/write timeouts, not a total request budget.
                 s.set_read_timeout(Some(std::time::Duration::from_secs(15)))
@@ -1647,7 +1678,9 @@ fn serve(port: u16, mock_default: bool) -> Result<u8> {
                 s.set_write_timeout(Some(std::time::Duration::from_secs(15)))
                     .ok();
                 let state = state.clone();
+                let guard = ConnGuard(active.clone());
                 std::thread::spawn(move || {
+                    let _guard = guard;
                     let _ = handle_conn(s, state, mock_default);
                 });
             }

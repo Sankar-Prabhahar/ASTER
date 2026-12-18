@@ -617,6 +617,27 @@ pub struct OpenAiProvider {
     pub timeout_secs: u64,
     pub enums: BTreeMap<String, Vec<String>>,
 }
+/// Process-wide pool of ureq agents keyed by endpoint URL. ureq agents pool
+/// keep-alive connections internally, so reusing one agent per endpoint avoids
+/// a fresh TCP/HTTP handshake on every provider call. Per-request deadlines are
+/// applied with `Request::timeout`, not baked into the pooled agent.
+fn pooled_agent(endpoint_url: &str) -> ureq::Agent {
+    static POOL: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, ureq::Agent>>,
+    > = std::sync::OnceLock::new();
+    let pool = POOL.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut map = pool.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(agent) = map.get(endpoint_url) {
+        return agent.clone();
+    }
+    if map.len() > 128 {
+        map.clear();
+    }
+    let agent = ureq::AgentBuilder::new().build();
+    map.insert(endpoint_url.to_string(), agent.clone());
+    agent
+}
+
 impl OpenAiProvider {
     pub fn endpoint_url(&self) -> String {
         let base = self.endpoint.trim_end_matches('/');
@@ -645,9 +666,10 @@ impl OpenAiProvider {
         let dur = timeout
             .unwrap_or_else(|| std::time::Duration::from_secs(self.timeout_secs.max(1)))
             .max(std::time::Duration::from_millis(1));
-        let agent = ureq::AgentBuilder::new().timeout(dur).build();
+        let agent = pooled_agent(&self.endpoint_url());
         let mut req = agent
             .post(&self.endpoint_url())
+            .timeout(dur)
             .set("Content-Type", "application/json");
         if let Some(k) = &self.api_key {
             if !k.is_empty() {
@@ -1207,26 +1229,68 @@ pub fn build_provider(
     provider_name: &str,
     force_mock: bool,
 ) -> std::sync::Arc<dyn ModelProvider> {
+    // Process-wide cache keyed by the fully resolved configuration (endpoint,
+    // model, credential presence/value, and enum domains). Runtime code calls
+    // build_provider per node (and per learned-node model check); without a
+    // cache each call re-resolved env config and rebuilt the provider (and its
+    // connection pool). Env changes between calls change the key, so tests that
+    // swap ASTER_BASE_URL/Aster_MODEL per case never observe a stale provider.
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<dyn ModelProvider>>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     let use_real = !force_mock
         && (std::env::var("ASTER_USE_REAL_PROVIDER")
             .map(|v| v == "1")
             .unwrap_or(false));
-    if !use_real {
-        return std::sync::Arc::new(MockProvider::with_enums(p.enum_map()));
-    }
-    let (endpoint, model, key) = resolve_provider_config(p, provider_name);
-    let model = if model.is_empty() || model == "mock-aster-1" {
-        std::env::var("ASTER_MODEL").unwrap_or_else(|_| "default".into())
+    let enums = p.enum_map();
+    let enums_key =
+        crate::trace::hash_value(&serde_json::to_value(&enums).unwrap_or(serde_json::Value::Null));
+    let (cache_key, build): (
+        String,
+        Box<dyn FnOnce() -> std::sync::Arc<dyn ModelProvider>>,
+    ) = if !use_real {
+        (
+            format!("mock|{}", enums_key),
+            Box::new(move || std::sync::Arc::new(MockProvider::with_enums(enums))),
+        )
     } else {
-        model
+        let (endpoint, model, key) = resolve_provider_config(p, provider_name);
+        let model = if model.is_empty() || model == "mock-aster-1" {
+            std::env::var("ASTER_MODEL").unwrap_or_else(|_| "default".into())
+        } else {
+            model
+        };
+        let cache_key = format!(
+            "real|{}|{}|{}|{}",
+            endpoint,
+            model,
+            key.clone().unwrap_or_default(),
+            enums_key
+        );
+        (
+            cache_key,
+            Box::new(move || {
+                std::sync::Arc::new(OpenAiProvider {
+                    endpoint,
+                    model,
+                    api_key: key,
+                    timeout_secs: 180,
+                    enums,
+                })
+            }),
+        )
     };
-    std::sync::Arc::new(OpenAiProvider {
-        endpoint,
-        model,
-        api_key: key,
-        timeout_secs: 180,
-        enums: p.enum_map(),
-    })
+    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = map.get(&cache_key) {
+        return hit.clone();
+    }
+    if map.len() > 128 {
+        map.clear();
+    }
+    let provider = build();
+    map.insert(cache_key, provider.clone());
+    provider
 }
 
 pub fn fields_map(m: &BTreeMap<String, String>) -> BTreeMap<String, String> {

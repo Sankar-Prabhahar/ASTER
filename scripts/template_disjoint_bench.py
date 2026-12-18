@@ -57,9 +57,12 @@ ART_DIR = RUN_DIR / "artifacts"
 ART_DIR.mkdir(parents=True, exist_ok=True)
 PORT = int(os.environ.get("ASTER_BENCH_PORT", "8795"))
 
+_DATASET = Path(os.environ.get("ASTER_DATASET", str(ROOT / "fixtures" / "dataset1740.jsonl")))
+if not _DATASET.is_absolute():
+    _DATASET = ROOT / _DATASET
 DATA = [
     json.loads(line)
-    for line in (ROOT / "fixtures" / "dataset1740.jsonl").read_text(encoding="utf-8").splitlines()
+    for line in _DATASET.read_text(encoding="utf-8").splitlines()
     if line.strip()
 ]
 for _i, _row in enumerate(DATA):
@@ -617,7 +620,9 @@ def main():
         },
         "rows": rows,
     }
-    path = ROOT / "fixtures" / "template_disjoint_bench_results.json"
+    path = Path(os.environ.get("ASTER_BENCH_OUT", str(ROOT / "fixtures" / "template_disjoint_bench_results.json")))
+    if not path.is_absolute():
+        path = ROOT / path
     path.write_text(json.dumps(out_doc, indent=2), encoding="utf-8")
     print(json.dumps({k: v for k, v in out_doc.items() if k != "rows"}, indent=2), flush=True)
     print(f"\nwrote {path}", flush=True)

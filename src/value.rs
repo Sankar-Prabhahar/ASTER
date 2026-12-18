@@ -176,19 +176,79 @@ fn eval_call(name: &str, args: &[Value]) -> Result<Value, String> {
             Value::Text(s)
         }
         "abs" => {
-            Value::Int(a0.as_i64().unwrap_or(0).checked_abs().ok_or_else(|| {
-                "abs overflow: i64::MIN has no positive representation".to_string()
-            })?)
+            if is_float_value(&a0) {
+                let f = a0.as_f64().unwrap_or(0.0).abs();
+                float_result(f, "abs")?
+            } else {
+                let v = a0.as_i64().ok_or_else(|| {
+                    format!("abs requires a numeric argument, got {}", a0.type_name())
+                })?;
+                Value::Int(v.checked_abs().ok_or_else(|| {
+                    "abs overflow: i64::MIN has no positive representation".to_string()
+                })?)
+            }
         }
-        "min" => Value::Int(args.iter().filter_map(|x| x.as_i64()).min().unwrap_or(0)),
-        "max" => Value::Int(args.iter().filter_map(|x| x.as_i64()).max().unwrap_or(0)),
+        "min" | "max" => {
+            if args.is_empty() {
+                return Err(format!("{} requires at least one argument", name));
+            }
+            if args.iter().any(is_float_value) {
+                // Mixed Int/Float: compare in f64 and preserve Float (never truncate).
+                let mut vals = Vec::with_capacity(args.len());
+                for x in args {
+                    match x.as_f64() {
+                        Some(f) if f.is_finite() => vals.push(f),
+                        _ => {
+                            return Err(format!(
+                                "{} requires numeric arguments, got {}",
+                                name,
+                                x.type_name()
+                            ))
+                        }
+                    }
+                }
+                let best = if name == "min" {
+                    vals.iter().copied().reduce(f64::min).unwrap_or(0.0)
+                } else {
+                    vals.iter().copied().reduce(f64::max).unwrap_or(0.0)
+                };
+                float_result(best, name)?
+            } else {
+                let mut vals = Vec::with_capacity(args.len());
+                for x in args {
+                    match int_operand(x, name) {
+                        Ok(v) => vals.push(v),
+                        Err(e) => return Err(e),
+                    }
+                }
+                Value::Int(if name == "min" {
+                    *vals.iter().min().unwrap_or(&0)
+                } else {
+                    *vals.iter().max().unwrap_or(&0)
+                })
+            }
+        }
         "contains" => {
             let hay = a0.as_text();
             let needle = args.get(1).map(|x| x.as_text()).unwrap_or_default();
             Value::Bool(hay.contains(&needle))
         }
-        "parse_int" => Value::Int(a0.as_text().trim().parse::<i64>().unwrap_or(0)),
-        "parse_float" => Value::Float(a0.as_text().trim().parse::<f64>().unwrap_or(0.0)),
+        // Invalid input is a loud error, never a silent 0 that downstream
+        // arithmetic/scoring would treat as a real value.
+        "parse_int" => match a0.as_text().trim().parse::<i64>() {
+            Ok(v) => Value::Int(v),
+            Err(e) => return Err(format!("parse_int({:?}): {}", a0.as_text().trim(), e)),
+        },
+        "parse_float" => match a0.as_text().trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => Value::Float(v),
+            Ok(_) => {
+                return Err(format!(
+                    "parse_float({:?}): non-finite value",
+                    a0.as_text().trim()
+                ))
+            }
+            Err(e) => return Err(format!("parse_float({:?}): {}", a0.as_text().trim(), e)),
+        },
         "to_text" => Value::Text(a0.as_text()),
         "clamp_int" => {
             let v = a0.as_i64().unwrap_or(0);
@@ -307,26 +367,48 @@ pub fn eval_binop(l: &Value, op: &str, r: &Value) -> Result<Value, String> {
             };
             Ok(Value::Int(v))
         }
-        ">=" => Ok(cmp_num(l, r)
-            .map(|c| Value::Bool(c >= 0))
-            .unwrap_or(Value::Bool(false))),
-        "<=" => Ok(cmp_num(l, r)
-            .map(|c| Value::Bool(c <= 0))
-            .unwrap_or(Value::Bool(false))),
-        ">" => Ok(cmp_num(l, r)
-            .map(|c| Value::Bool(c > 0))
-            .unwrap_or(Value::Bool(false))),
-        "<" => Ok(cmp_num(l, r)
-            .map(|c| Value::Bool(c < 0))
-            .unwrap_or(Value::Bool(false))),
+        ">=" | "<=" | ">" | "<" => {
+            // Ordering comparisons require numeric operands. Returning false
+            // for Text silently turns type errors into failed verifications
+            // with no diagnostic; fail loudly instead. (== / != stay total.)
+            let c = cmp_num(l, r).ok_or_else(|| {
+                format!(
+                    "operator '{}' requires numeric operands, got {} and {}",
+                    op,
+                    l.type_name(),
+                    r.type_name()
+                )
+            })?;
+            Ok(Value::Bool(match op {
+                ">=" => c >= 0,
+                "<=" => c <= 0,
+                ">" => c > 0,
+                _ => c < 0,
+            }))
+        }
         "==" => Ok(Value::Bool(values_equal(l, r))),
         "!=" => Ok(Value::Bool(!values_equal(l, r))),
         _ => Err(format!("unsupported operator '{}'", op)),
     }
 }
 fn cmp_num(l: &Value, r: &Value) -> Option<i32> {
+    // Exact i64 comparison when both operands are integers (f64 would lose
+    // precision beyond 2^53); f64 comparison otherwise.
+    let is_int = |v: &Value| match v {
+        Value::Int(_) => true,
+        Value::Json(j) => j.as_i64().is_some(),
+        _ => false,
+    };
+    if is_int(l) && is_int(r) {
+        let a = l.as_i64()?;
+        let b = r.as_i64()?;
+        return Some(a.cmp(&b) as i32);
+    }
     let a = l.as_f64()?;
     let b = r.as_f64()?;
+    if !a.is_finite() || !b.is_finite() {
+        return None;
+    }
     Some(if a < b {
         -1
     } else if a > b {
@@ -410,6 +492,72 @@ mod tests {
         let env = BTreeMap::new();
         let abs_min = Expr::Call("abs".to_string(), vec![Expr::Int(i64::MIN)]);
         assert!(eval_expr(&abs_min, &env).is_err());
+        // abs/min/max preserve Float instead of truncating through i64.
+        let abs_f = Expr::Call("abs".to_string(), vec![Expr::Float(-2.9)]);
+        assert_eq!(eval_expr(&abs_f, &env).unwrap(), Value::Float(2.9));
+        let min_f = Expr::Call("min".to_string(), vec![Expr::Float(2.9), Expr::Int(3)]);
+        assert_eq!(eval_expr(&min_f, &env).unwrap(), Value::Float(2.9));
+        let max_i = Expr::Call("max".to_string(), vec![Expr::Int(2), Expr::Int(5)]);
+        assert_eq!(eval_expr(&max_i, &env).unwrap(), Value::Int(5));
+        let min_bad = Expr::Call(
+            "min".to_string(),
+            vec![Expr::Text("x".to_string()), Expr::Int(1)],
+        );
+        assert!(eval_expr(&min_bad, &env).is_err());
+        let min_empty = Expr::Call("min".to_string(), vec![]);
+        assert!(eval_expr(&min_empty, &env).is_err());
+        // parse_int/parse_float fail loudly instead of silently returning 0.
+        let pi_bad = Expr::Call("parse_int".to_string(), vec![Expr::Text("abc".to_string())]);
+        assert!(eval_expr(&pi_bad, &env).unwrap_err().contains("parse_int"));
+        let pi_ok = Expr::Call(
+            "parse_int".to_string(),
+            vec![Expr::Text(" 42 ".to_string())],
+        );
+        assert_eq!(eval_expr(&pi_ok, &env).unwrap(), Value::Int(42));
+        let pf_bad = Expr::Call(
+            "parse_float".to_string(),
+            vec![Expr::Text("x1.5".to_string())],
+        );
+        assert!(eval_expr(&pf_bad, &env).is_err());
+        let pf_inf = Expr::Call(
+            "parse_float".to_string(),
+            vec![Expr::Text("inf".to_string())],
+        );
+        assert!(eval_expr(&pf_inf, &env).is_err());
+        // Ordering comparisons on non-numerics are errors, not silent false.
+        assert!(bin(Value::Text("a".into()), "<", Value::Text("b".into())).is_err());
+        assert!(bin(Value::Text("a".into()), ">=", Value::Int(1)).is_err());
+        // Exact i64 comparison beyond f64 precision (2^53 + 1 > 2^53).
+        assert_eq!(
+            bin(
+                Value::Int(9_007_199_254_740_993),
+                ">",
+                Value::Int(9_007_199_254_740_992)
+            )
+            .unwrap(),
+            Value::Bool(true)
+        );
+        // && / || short-circuit: RHS (division by zero) is never evaluated.
+        let sc_and = Expr::BinOp(
+            Box::new(Expr::Bool(false)),
+            "&&".to_string(),
+            Box::new(Expr::BinOp(
+                Box::new(Expr::Int(1)),
+                "/".to_string(),
+                Box::new(Expr::Int(0)),
+            )),
+        );
+        assert_eq!(eval_expr(&sc_and, &env).unwrap(), Value::Bool(false));
+        let sc_or = Expr::BinOp(
+            Box::new(Expr::Bool(true)),
+            "||".to_string(),
+            Box::new(Expr::BinOp(
+                Box::new(Expr::Int(1)),
+                "/".to_string(),
+                Box::new(Expr::Int(0)),
+            )),
+        );
+        assert_eq!(eval_expr(&sc_or, &env).unwrap(), Value::Bool(true));
         let clamp_bad = Expr::Call(
             "clamp_int".to_string(),
             vec![Expr::Int(5), Expr::Int(10), Expr::Int(1)],
