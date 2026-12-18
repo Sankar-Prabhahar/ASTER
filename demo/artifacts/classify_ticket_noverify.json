@@ -1,0 +1,335 @@
+{
+  "workflow": "classify_ticket",
+  "version": "0.6.0-spec1",
+  "source_traces": 198,
+  "stable_nodes": [
+    "Compute:let normalized = trim(email)",
+    "Infer:infer ticket output=Ticket",
+    "Input:input email",
+    "Return:return ticket",
+    "Verify:verify ticket"
+  ],
+  "varying_inputs": [
+    "Input:input email",
+    "Compute:let normalized = trim(email)",
+    "Infer:infer ticket output=Ticket"
+  ],
+  "guards": [
+    "input parameter present and type-compatible",
+    "required providers configured",
+    "required output schemas defined",
+    "no blind replay of act side effects"
+  ],
+  "contains_side_effects": false,
+  "created_at": "unix:1797613434",
+  "validation": {
+    "holdout_total": 20,
+    "holdout_passed": 11,
+    "baseline_success_rate": 1.0,
+    "specialized_success_rate": 0.55,
+    "baseline_correct_rate": 0.55,
+    "false_deterministic_rate": 0.0,
+    "fallback_rate": 0.0,
+    "notes": [
+      "holdout mismatch: got {\"category\":\"account\",\"priority\":5,\"summary\":\"mobile app\"} expected {\"category\":\"general\"}",
+      "holdout mismatch: got {\"category\":\"technical\",\"priority\":5,\"summary\":\"discount\"} expected {\"category\":\"general\"}",
+      "holdout mismatch: got {\"category\":\"account\",\"priority\":5,\"summary\":\"mobile app\"} expected {\"category\":\"general\"}",
+      "holdout mismatch: got {\"category\":\"technical\",\"priority\":5,\"summary\":\"locked out portal\"} expected {\"category\":\"account\"}",
+      "holdout mismatch: got {\"category\":\"account\",\"priority\":5,\"summary\":\"payment methods\"} expected {\"category\":\"general\"}",
+      "holdout mismatch: got {\"category\":\"account\",\"priority\":4,\"summary\":\"discount\"} expected {\"category\":\"general\"}",
+      "holdout mismatch: got {\"category\":\"billing\",\"priority\":5,\"summary\":\"upgrade\"} expected {\"category\":\"general\"}",
+      "holdout mismatch: got {\"category\":\"technical\",\"priority\":5,\"summary\":\"locked out\"} expected {\"category\":\"account\"}",
+      "holdout mismatch: got {\"category\":\"technical\",\"priority\":5,\"summary\":\"reset process broken\"} expected {\"category\":\"account\"}"
+    ]
+  },
+  "graph": {
+    "workflow": "classify_ticket",
+    "ret_type": "Ticket",
+    "param": [
+      "email",
+      "Text"
+    ],
+    "budget": {
+      "max_model_calls": null,
+      "max_input_tokens": null,
+      "max_output_tokens": 512,
+      "timeout_secs": 20.0,
+      "max_concurrency": null
+    },
+    "nodes": [
+      {
+        "id": 0,
+        "kind": "Input",
+        "label": "input email",
+        "deps": [],
+        "out_type": "Text",
+        "effects": [
+          "Pure"
+        ],
+        "span": {
+          "line": 20,
+          "col": 1,
+          "end_col": 1
+        },
+        "expr": null,
+        "provider": null,
+        "fallback_provider": null,
+        "min_confidence": null,
+        "learned_rules": null,
+        "instruction": null,
+        "output_schema": null,
+        "temperature": null,
+        "max_output_tokens": null,
+        "choices": [],
+        "tool": null,
+        "input_expr": null,
+        "asserts": [],
+        "var": "email"
+      },
+      {
+        "id": 1,
+        "kind": "Compute",
+        "label": "let normalized = trim(email)",
+        "deps": [
+          0
+        ],
+        "out_type": "Json",
+        "effects": [
+          "Pure"
+        ],
+        "span": {
+          "line": 25,
+          "col": 5,
+          "end_col": 5
+        },
+        "expr": {
+          "Call": [
+            "trim",
+            [
+              {
+                "Var": "email"
+              }
+            ]
+          ]
+        },
+        "provider": null,
+        "fallback_provider": null,
+        "min_confidence": null,
+        "learned_rules": null,
+        "instruction": null,
+        "output_schema": null,
+        "temperature": null,
+        "max_output_tokens": null,
+        "choices": [],
+        "tool": null,
+        "input_expr": null,
+        "asserts": [],
+        "var": "normalized"
+      },
+      {
+        "id": 2,
+        "kind": "LearnedInfer",
+        "label": "infer ticket output=Ticket [trace-compiled]",
+        "deps": [
+          1
+        ],
+        "out_type": "Candidate<Ticket>",
+        "effects": [
+          "Inference",
+          "Network"
+        ],
+        "span": {
+          "line": 26,
+          "col": 5,
+          "end_col": 5
+        },
+        "expr": null,
+        "provider": "local",
+        "fallback_provider": null,
+        "min_confidence": null,
+        "learned_rules": {
+          "calib_accepted": 188,
+          "calib_errors": 0,
+          "calibration_dataset_id": "83787907a5fca1a4bee70ceb3cd42f54ac3c4eab336f2b0693e533f3dd39b5ee",
+          "calibration_size": 1000,
+          "certified": true,
+          "certified_coverage": 0.188,
+          "certified_error_upper_bound": 0.01580845973905404,
+          "confidence_level": 0.95,
+          "coverage_on_train": 0.9494949494949495,
+          "enum_field": "category",
+          "input_len_max": 88,
+          "input_len_min": 44,
+          "instruction": "Classify this support email into exactly one category: billing (charges, invoices, payments, refunds), technical (crashes, errors, bugs), account (login, password, access), or general (anything else).",
+          "int_by_class": {
+            "account": 1,
+            "billing": 5,
+            "technical": 5
+          },
+          "int_field": "priority",
+          "int_global": 5,
+          "keywords": {
+            "account": [
+              "abroad",
+              "access",
+              "account",
+              "bought",
+              "cannot",
+              "credentials",
+              "device",
+              "expired",
+              "link",
+              "locked",
+              "new",
+              "password",
+              "rejected",
+              "reset",
+              "sign",
+              "travelling"
+            ],
+            "billing": [
+              "adjust",
+              "amount",
+              "bill",
+              "billing",
+              "card",
+              "charged",
+              "copy",
+              "department",
+              "incorrect",
+              "increased",
+              "invoice",
+              "march",
+              "missing",
+              "need",
+              "old",
+              "price",
+              "purposes",
+              "resent",
+              "tax",
+              "unexpectedly"
+            ],
+            "technical": [
+              "app",
+              "arriving",
+              "becomes",
+              "broken",
+              "bug",
+              "button",
+              "causes",
+              "error",
+              "few",
+              "file",
+              "freezes",
+              "happens",
+              "interface",
+              "large",
+              "last",
+              "loses",
+              "minutes",
+              "nothing",
+              "notifications",
+              "press",
+              "saving",
+              "stopped",
+              "unresponsive",
+              "update",
+              "uploading",
+              "work"
+            ]
+          },
+          "model_id": "qwen2.5-0.5b-instruct",
+          "prompt_version": "51007504d5e45d361fdfdd33d2e740513a102cd50a189deac03e8bce8b644864",
+          "provider": "local",
+          "reliability": 1.0,
+          "reliability_ci_lower": 0.9799751461622506,
+          "risk_target": 0.05,
+          "rule_version": "7a6058991bf0bb840abf37b9ec4efe8d2dbf4fbecaf976c29b9882c7e4760b0b",
+          "schema": "Ticket",
+          "schema_version": "47e15d6310ce2c24ce077a19f45a22fa1c1a7837cfea420647f10fccebda3752",
+          "tau": 2,
+          "temperature": 0.0,
+          "text_fields": [
+            "summary"
+          ],
+          "threshold_attempts": [
+            {
+              "accepted": 188,
+              "error_upper_bound": 0.01580845973905404,
+              "errors": 0,
+              "skipped": false,
+              "tau": 2
+            }
+          ],
+          "threshold_sequence": [
+            2,
+            1,
+            3,
+            4,
+            5,
+            6,
+            8,
+            10
+          ],
+          "trained_on": 198,
+          "ucb95": 0.01580845973905404,
+          "validation_accepted": 4,
+          "validation_coverage": 0.2,
+          "validation_errors": 0,
+          "validation_size": 20,
+          "verified_only": true
+        },
+        "instruction": "Classify this support email into exactly one category: billing (charges, invoices, payments, refunds), technical (crashes, errors, bugs), account (login, password, access), or general (anything else).",
+        "output_schema": "Ticket",
+        "temperature": 0.0,
+        "max_output_tokens": null,
+        "choices": [],
+        "tool": null,
+        "input_expr": {
+          "Var": "normalized"
+        },
+        "asserts": [],
+        "var": "ticket"
+      },
+      {
+        "id": 3,
+        "kind": "Return",
+        "label": "return ticket",
+        "deps": [
+          2
+        ],
+        "out_type": "Json",
+        "effects": [
+          "Pure"
+        ],
+        "span": {
+          "line": 32,
+          "col": 5,
+          "end_col": 5
+        },
+        "expr": {
+          "Var": "ticket"
+        },
+        "provider": null,
+        "fallback_provider": null,
+        "min_confidence": null,
+        "learned_rules": null,
+        "instruction": null,
+        "output_schema": null,
+        "temperature": null,
+        "max_output_tokens": null,
+        "choices": [],
+        "tool": null,
+        "input_expr": null,
+        "asserts": [],
+        "var": null
+      }
+    ],
+    "return_node": 3,
+    "var_node": {
+      "email": 0,
+      "normalized": 1,
+      "ticket": 2
+    }
+  }
+}
