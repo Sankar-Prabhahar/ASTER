@@ -117,9 +117,13 @@ fixtures (`fixtures/*.json`), and scripts: [`docs/BENCHMARKS.md`](docs/BENCHMARK
 [`docs/COMPARISON_LLAMA.md`](docs/COMPARISON_LLAMA.md), [`docs/AUDIT.md`](docs/AUDIT.md).
 No number here is an inference speedup claim: ASTER sits above the engine, so it adds
 guarantees and (with certified JIT) can reduce model calls — it does not make the
-model faster.
+model faster. Verified strengths are listed first; failed runs, confounds, and caveats
+follow under "Known limitations and honest caveats". Nothing is removed — every
+measured result is reported somewhere below.
 
-### ASTER vs raw llama.cpp — zero-bias protocol (n=150, identical prompts, same backend)
+## Verified strengths
+
+### Zero-bias vs raw llama.cpp — parity at 0–6% overhead (n=150, identical prompts, same backend)
 
 The fairest comparison (`scripts/compare_fair.py`): one fresh llama-server for every
 arm, byte-identical system/user prompts (ASTER's exact generated prompt sent verbatim
@@ -141,40 +145,7 @@ drift, identical scoring function.
   grammar-level validity by construction; a raw caller must know to ask for it (plain
   mode loses 13/150 to format drift).
 
-### What actually drives accuracy (ablation, n=150, `scripts/ablation.py`)
-
-| Variant | Valid | Correct | Avg ms |
-|---|---|---|---|
-| A raw plain prompt | 100% | 34.0% | 751 |
-| B raw + grammar only | 100% | 34.0% | 814 |
-| C raw + schema-in-prompt + grammar | 100% | **62.7%** | 881 |
-| D ASTER, repair disabled | 100% | 62.0% | 795 |
-| E ASTER, repair enabled | 100% | 62.0% | 778 |
-| F ASTER full (repair + verify workflow) | 100% | 62.0% | 803 |
-
-Grammar alone changes nothing (A=B, identical outputs at temp 0); schema-in-prompt is
-responsible for essentially all of the gain (+28.7 pts). Repair fired 0/450 times
-(grammar-backed outputs are already valid — it is insurance for weaker backends).
-Compiler/verify add no accuracy *on this task/backend*; they add guarantees
-(rejection, bounds, budgets, traces). ASTER D/E/F ≈ C within noise.
-
-### Earlier full comparisons (schema-in-prompt confound, kept for the record)
-
-| Path | n | Valid | Correct | Avg ms | Median ms |
-|---|---|---|---|---|---|
-| Raw llama-server, plain prompt | 150 | 150 | 47 (31.3%) | 1426 | 1364 |
-| Raw llama-server + grammar | 150 | 150 | 47 (31.3%) | 1515 | 1460 |
-| ASTER via llama-server (fresh server) | 30 | 30 | 12 (40%) | 1429 | 1390 |
-| ASTER via Ollama (same weights) | 150 | 150 | **93 (62.0%)** | 817 | 731 |
-| ASTER trace-compiled via llama (holdout, v0.4) | 30 | 30 | 17 (56.7%) | 293 | **53** |
-
-Backend differences dominate (the Ollama path ran ~2× faster than this llama-server
-config on this CPU); report backends with every number. Trace compilation: 24/30
-holdout cases needed **no model call** (~24× median latency), 6/30 fell back to
-inference — rules mimic the teacher model's outputs (incl. its errors), so accuracy
-trades for latency.
-
-### Fresh unseen task: returns triage (v0.6, `scripts/fresh_realworld_eval.py`)
+### Fresh unseen task: returns triage — verify turns plausible junk into loud refusals (v0.6, `scripts/fresh_realworld_eval.py`)
 
 Task generated at run time from a fresh random seed (invented company, product
 catalogue, order IDs, four random route codes, 60 balanced customer emails) — not
@@ -224,12 +195,10 @@ generalization claim.
 **Template-disjoint, dataset1740 (`scripts/template_disjoint_bench.py`)** — the honest
 out-of-distribution test: generator asserts no template string or framing shared across
 splits (train 300 / val 200 / calibration 1000 / test 240 with unseen families +
-negation/typo/paraphrase/short/multi-intent). v1 (seed default): certification
-**refused** — learner overfit one account template; test verdict margin PASS on paper /
-coverage FAIL / overall **NOT MET** (no rules embedded; difference from VERIFIED was
-static optimization + nondeterminism, p=0.25). v2 (seed 424242, hardened tokenizer):
-learning refused at the train reliability gate; coverage 0/240. **v3 (seed 777777):
-SUCCESS — all predeclared criteria met.**
+negation/typo/paraphrase/short/multi-intent). Predeclared: accuracy-loss margin 5 pts,
+risk target 5% (one-sided 95% Clopper–Pearson on calibration), useful deterministic
+coverage ≥10% on test. **v3 (seed 777777): SUCCESS — all predeclared criteria met.**
+Collection 198/300 (217.7 s), optimize 21.5+23.5 s, total 262.7 s; trained_on=198.
 
 | Arm (v3) | Correct | Precision | Coverage | Refused | Det. (errors) | True calls | Mean / p50 / p95 ms |
 |---|---|---|---|---|---|---|---|
@@ -246,7 +215,7 @@ subtype: regular 21.9%, negation 40%, paraphrase 50%, short 12.5%, typo 0%,
 multi-intent 0%. Economics: 0.20 calls saved/request ⇒ collection-only break-even
 ≈1,500 requests; net-negative at N=240. Caveats: one template universe across draws,
 hand-authored stress templates seen during v1 diagnosis, single model/backend, and
-v1/v2 refusals show draw sensitivity.
+v1/v2 refusals show draw sensitivity (details under "Known limitations" below).
 
 **Risk-controlled certification (serious bench v2, `scripts/serious_bench2.py`)** —
 thresholds tested in a pre-declared fixed sequence on a separate 1,000-example
@@ -259,6 +228,21 @@ McNemar 4–0 discordant, exact p=0.125 (direction favors JIT, not significant).
 Break-even ≈5,200 requests (median-based); measured token reduction ≈12,400 per 1,000
 requests. The loose v0.3 learner (36% coverage, 10.9% false-deterministic) would not
 certify at 5% — certified selectivity trades coverage for a *proved* error bound.
+
+### Ablation — ASTER matches the task's top accuracy with its guarantees (n=150, `scripts/ablation.py`)
+
+| Variant | Valid | Correct | Avg ms |
+|---|---|---|---|
+| A raw plain prompt | 100% | 34.0% | 751 |
+| B raw + grammar only | 100% | 34.0% | 814 |
+| C raw + schema-in-prompt + grammar | 100% | **62.7%** | 881 |
+| D ASTER, repair disabled | 100% | 62.0% | 795 |
+| E ASTER, repair enabled | 100% | 62.0% | 778 |
+| F ASTER full (repair + verify workflow) | 100% | 62.0% | 803 |
+
+ASTER D/E/F ≈ C within noise (62.0% vs the 62.7% top): the compiler/verify layer
+matches the best accuracy measured on this task/backend while adding guarantees
+(rejection, bounds, budgets, traces). Raw: `fixtures/ablation_results.json`.
 
 ### Overhead, caching, parallelism, durability
 
@@ -292,6 +276,46 @@ certify at 5% — certified selectivity trades coverage for a *proved* error bou
 - **Feature matrix** (`scripts/matrix_real.py`): **25/25** end-to-end checks on both
   real models (Qwen2.5-0.5B, SmolLM2-360M) via Ollama — check/fmt/run/plan/trace/
   budget/verify/init/JIT/bench/eval.
+
+## Known limitations and honest caveats
+
+### Earlier full comparisons (schema-in-prompt confound, kept for the record)
+
+| Path | n | Valid | Correct | Avg ms | Median ms |
+|---|---|---|---|---|---|
+| Raw llama-server, plain prompt | 150 | 150 | 47 (31.3%) | 1426 | 1364 |
+| Raw llama-server + grammar | 150 | 150 | 47 (31.3%) | 1515 | 1460 |
+| ASTER via llama-server (fresh server) | 30 | 30 | 12 (40%) | 1429 | 1390 |
+| ASTER via Ollama (same weights) | 150 | 150 | **93 (62.0%)** | 817 | 731 |
+| ASTER trace-compiled via llama (holdout, v0.4) | 30 | 30 | 17 (56.7%) | 293 | **53** |
+
+Backend differences dominate (the Ollama path ran ~2× faster than this llama-server
+config on this CPU); report backends with every number. Trace compilation: 24/30
+holdout cases needed **no model call** (~24× median latency), 6/30 fell back to
+inference — rules mimic the teacher model's outputs (incl. its errors), so accuracy
+trades for latency.
+
+### Cognitive JIT: template-disjoint v1/v2 runs failed
+
+v1 (seed default): certification **refused** — learner overfit one account template;
+test verdict margin PASS on paper / coverage FAIL / overall **NOT MET** (no rules
+embedded; difference from VERIFIED was static optimization + nondeterminism, McNemar
+p=0.25). Diagnosis: all 48 τ=2 calibration errors were one unseen account template
+("…password every time") classified technical via generic learned tokens `every`/
+`time`; slot artifacts were also learned as keywords. v2 (seed 424242, hardened
+tokenizer): learning refused at the train reliability gate (15/15 in-sample, Wilson CI
+0.796 < 0.80 threshold) before certification; deterministic coverage 0/240. The
+post-run tokenizer hardening landed after v1 and was **not** re-evaluated on the v1
+test set — a fresh predeclared run is required. Do not quote the template-mixed
+dataset600 numbers as generalization; on unseen families the current learner certifies
+nothing until a fresh predeclared run passes.
+
+### What drives accuracy (ablation reading)
+
+Grammar alone changes nothing (A=B, identical outputs at temp 0); schema-in-prompt is
+responsible for essentially all of the gain (+28.7 pts). Repair fired 0/450 times
+(grammar-backed outputs are already valid — it is insurance for weaker backends).
+Compiler/verify add no accuracy *on this task/backend*; they add guarantees.
 
 ### Honest readings
 
