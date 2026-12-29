@@ -107,3 +107,207 @@ No benchmark in this repo claims a speedup from Rust or from the mock provider.
 `aster bench` measures ASTER overhead under the mock and prints the break-even
 formula `N = C_compile / (C_baseline − C_optimized)` only when the denominator
 is positive. Real-endpoint numbers require real runs.
+
+## Benchmarks
+
+All numbers below were measured on one CPU-only machine (December 2026) against small
+Hugging Face models (Qwen2.5-0.5B-Instruct Q4_K_M, SmolLM2-360M-Instruct) served by
+llama.cpp (`llama-server`) or Ollama's OpenAI-compatible endpoint. Full protocols, raw
+fixtures (`fixtures/*.json`), and scripts: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md),
+[`docs/COMPARISON_LLAMA.md`](docs/COMPARISON_LLAMA.md), [`docs/AUDIT.md`](docs/AUDIT.md).
+No number here is an inference speedup claim: ASTER sits above the engine, so it adds
+guarantees and (with certified JIT) can reduce model calls — it does not make the
+model faster.
+
+### ASTER vs raw llama.cpp — zero-bias protocol (n=150, identical prompts, same backend)
+
+The fairest comparison (`scripts/compare_fair.py`): one fresh llama-server for every
+arm, byte-identical system/user prompts (ASTER's exact generated prompt sent verbatim
+to raw HTTP), same sampling params, arm order rotated per example to cancel server
+drift, identical scoring function.
+
+| Arm | Valid | Correct | Avg ms | Median ms | Model calls |
+|---|---|---|---|---|---|
+| RAW + grammar (identical prompt) | 150/150 | 82 (54.7%) | 1049 | 916 | 150 |
+| RAW plain (identical prompt, no grammar) | 137/150 (91.3%) | 76 (50.7%) | 972 | 893 | 150 |
+| ASTER CLI (subprocess) | 150/150 | 82 (54.7%) | 1064 | 983 | 150 |
+| ASTER daemon (persistent) | 150/150 | 82 (54.7%) | 1005 | 934 | 150 |
+
+- With identical prompts, ASTER accuracy **equals** raw+grammar exactly — the earlier
+  62%-vs-31% gap was prompting (schema-in-prompt), controlled away here.
+- ASTER's latency tax on the same backend: **0–6%** (CLI +15 ms avg; daemon ≈ parity,
+  −44 ms within noise). Overhead is not the differentiator; features are.
+- Grammar's isolated contribution: validity 91.3% → 100%, correct 76 → 82. ASTER gets
+  grammar-level validity by construction; a raw caller must know to ask for it (plain
+  mode loses 13/150 to format drift).
+
+### What actually drives accuracy (ablation, n=150, `scripts/ablation.py`)
+
+| Variant | Valid | Correct | Avg ms |
+|---|---|---|---|
+| A raw plain prompt | 100% | 34.0% | 751 |
+| B raw + grammar only | 100% | 34.0% | 814 |
+| C raw + schema-in-prompt + grammar | 100% | **62.7%** | 881 |
+| D ASTER, repair disabled | 100% | 62.0% | 795 |
+| E ASTER, repair enabled | 100% | 62.0% | 778 |
+| F ASTER full (repair + verify workflow) | 100% | 62.0% | 803 |
+
+Grammar alone changes nothing (A=B, identical outputs at temp 0); schema-in-prompt is
+responsible for essentially all of the gain (+28.7 pts). Repair fired 0/450 times
+(grammar-backed outputs are already valid — it is insurance for weaker backends).
+Compiler/verify add no accuracy *on this task/backend*; they add guarantees
+(rejection, bounds, budgets, traces). ASTER D/E/F ≈ C within noise.
+
+### Earlier full comparisons (schema-in-prompt confound, kept for the record)
+
+| Path | n | Valid | Correct | Avg ms | Median ms |
+|---|---|---|---|---|---|
+| Raw llama-server, plain prompt | 150 | 150 | 47 (31.3%) | 1426 | 1364 |
+| Raw llama-server + grammar | 150 | 150 | 47 (31.3%) | 1515 | 1460 |
+| ASTER via llama-server (fresh server) | 30 | 30 | 12 (40%) | 1429 | 1390 |
+| ASTER via Ollama (same weights) | 150 | 150 | **93 (62.0%)** | 817 | 731 |
+| ASTER trace-compiled via llama (holdout, v0.4) | 30 | 30 | 17 (56.7%) | 293 | **53** |
+
+Backend differences dominate (the Ollama path ran ~2× faster than this llama-server
+config on this CPU); report backends with every number. Trace compilation: 24/30
+holdout cases needed **no model call** (~24× median latency), 6/30 fell back to
+inference — rules mimic the teacher model's outputs (incl. its errors), so accuracy
+trades for latency.
+
+### Fresh unseen task: returns triage (v0.6, `scripts/fresh_realworld_eval.py`)
+
+Task generated at run time from a fresh random seed (invented company, product
+catalogue, order IDs, four random route codes, 60 balanced customer emails) — not
+from any public dataset or prior fixture. Same model/backend/prompt bytes for all
+arms, temperature 0, warmups excluded, arm order rotated per example.
+
+| Model | Arm | Correct | Silent wrong | Refused | Precision of returned | Mean ms | p95 ms |
+|---|---|---|---|---|---|---|---|
+| Qwen2.5-0.5B | RAW_PLAIN | 10/60 (16.7%) | 46 | 0 | 17.9% | 996 | 1332 |
+| Qwen2.5-0.5B | RAW_GRAMMAR | 15/60 (25.0%) | 45 | 0 | 25.0% | 1016 | 1420 |
+| Qwen2.5-0.5B | ASTER_SCHEMA | 15/60 (25.0%) | 45 | 0 | 25.0% | 1051 | 1321 |
+| Qwen2.5-0.5B | **ASTER_VERIFIED** | 15/60 (25.0%) | **3** | **42** | **83.3%** | 1030 | 1375 |
+| SmolLM2-360M | RAW_PLAIN | 5/60 (8.3%) | 9 | 0 | 35.7% | 2579 | 6837 |
+| SmolLM2-360M | RAW_GRAMMAR | 15/60 (25.0%) | 45 | 0 | 25.0% | 1206 | 1658 |
+| SmolLM2-360M | ASTER_SCHEMA | 15/60 (25.0%) | 45 | 0 | 25.0% | 1268 | 1678 |
+| SmolLM2-360M | **ASTER_VERIFIED** | 15/60 (25.0%) | **21** | **24** | **41.7%** | 1267 | 1708 |
+
+*Silent wrong* = schema-valid record with a wrong field (dangerous, no error raised);
+*refused* = `verify` rejected a policy-invariant violation with a loud error. Verify
+cut silently-delivered-wrong records **45→3 (−93%, Qwen)** and **45→21 (−53%,
+SmolLM)**, raising precision of returned records 25%→83.3% / 41.7% at +1.4–5.0% mean
+latency over raw grammar. Exact paired McNemar: VERIFIED vs RAW_GRAMMAR identical
+correct sets (p=1.0); vs RAW_PLAIN p=0.0625 (Qwen) / p=0.002 (SmolLM). Raw plain
+without grammar is far worse (SmolLM: 14/60 valid, p95 6.8 s from degenerate
+generation). Equivalent guards in raw llama.cpp would have to be hand-written.
+
+### Cognitive JIT benchmarks
+
+**Four-arm, dataset600 (template-mixed, `scripts/jit_verify_bench.py`)** — pre-set
+5-pt accuracy-loss margin declared in the script before any results. Confirmed-trace
+compilation with per-token precision ≥0.85 (Wilson CI ≥0.6), contradiction bans,
+version pinning, accuracy-margin gate. Verdict vs margin: **PASS** (+3.3 pts).
+
+| Arm | Correct | Accepted (precision) | Refused | Det. (0 calls) | False det. | True calls | Mean / p50 / p95 ms |
+|---|---|---|---|---|---|---|---|
+| RAW_GRAMMAR | 101/152 (66.4%) | 152 (66.4%) | 0 | 0 | — | 152 | 951 / 857 / 1654 |
+| ASTER_VERIFIED | 101/152 (66.4%) | 101 (100%) | 51 | 0 | — | 152 | 956 / 857 / 1639 |
+| ASTER_JIT | 105/152 (69.1%) | 152 (69.1%) | 0 | 23 (15.1%) | 0/23 | 129 | 844 / 768 / 1736 |
+| ASTER_JIT_VERIFY | **106/152 (69.7%)** | 106 (100%) | 46 | 23 (15.1%) | 0/23 | 129 | 837 / 785 / 1781 |
+
+Mean latency improves ~12% in JIT arms; p95 does not (no tail-latency claim).
+0/23 false-deterministic is not proof of ≤5% risk (CP95 UCB for 0/23 is 12.2%); the
+≤5% statement rests on calibration (0/106, UCB 2.79%). Break-even ≈1,980 requests
+before compile/calibration costs — net-negative at N=152. Template-mixed only; not a
+generalization claim.
+
+**Template-disjoint, dataset1740 (`scripts/template_disjoint_bench.py`)** — the honest
+out-of-distribution test: generator asserts no template string or framing shared across
+splits (train 300 / val 200 / calibration 1000 / test 240 with unseen families +
+negation/typo/paraphrase/short/multi-intent). v1 (seed default): certification
+**refused** — learner overfit one account template; test verdict margin PASS on paper /
+coverage FAIL / overall **NOT MET** (no rules embedded; difference from VERIFIED was
+static optimization + nondeterminism, p=0.25). v2 (seed 424242, hardened tokenizer):
+learning refused at the train reliability gate; coverage 0/240. **v3 (seed 777777):
+SUCCESS — all predeclared criteria met.**
+
+| Arm (v3) | Correct | Precision | Coverage | Refused | Det. (errors) | True calls | Mean / p50 / p95 ms |
+|---|---|---|---|---|---|---|---|
+| RAW_GRAMMAR | 141/240 (58.8%) | 58.8% | 100% | 0 | 0 | 240 | 592 / 567 / 821 |
+| ASTER_VERIFIED | 126/240 (52.5%) | 99.2% | 52.9% | 113 | 0 | 240 | 588 / 548 / 816 |
+| ASTER_JIT | **152/240 (63.3%)** | 63.3% | 100% | 0 | 54 (0) | 186 | 459 / 514 / 779 |
+| ASTER_JIT_VERIFY | 136/240 (56.7%) | 99.3% | 57.1% | 103 | 48 (0) | 192 | 451 / 497 / 796 |
+
+Certified at τ=2 on calibration: 188 accepted, 0 errors, CP95 upper bound **1.58% ≤
+5%**, certified coverage 18.8%. Exact McNemar: JIT vs RAW p=0.0127; JIT_VERIFY vs
+VERIFIED p=0.0063. On deterministic JIT rows raw was correct 41/54 — rules **corrected
+13 raw-wrong answers** at 17.6 ms mean vs 586.8 ms fallback. Deterministic coverage by
+subtype: regular 21.9%, negation 40%, paraphrase 50%, short 12.5%, typo 0%,
+multi-intent 0%. Economics: 0.20 calls saved/request ⇒ collection-only break-even
+≈1,500 requests; net-negative at N=240. Caveats: one template universe across draws,
+hand-authored stress templates seen during v1 diagnosis, single model/backend, and
+v1/v2 refusals show draw sensitivity.
+
+**Risk-controlled certification (serious bench v2, `scripts/serious_bench2.py`)** —
+thresholds tested in a pre-declared fixed sequence on a separate 1,000-example
+calibration set; first run **refused** (UCB 52% → 12.2% after learner hardening);
+final rules **CERTIFIED** (τ=1, 294 accepted, 0 errors, UCB 1.01%). Template-disjoint
+test (n=243, measured once; margin gate uses validation only): RAW plain 47.7% ·
+RAW grammar 49.8% · ASTER off 49.4% · **ASTER on (certified) 50.6%**, deterministic
+coverage 19/243 (7.8%), **false-deterministic 0/19** (guarantee held on test),
+McNemar 4–0 discordant, exact p=0.125 (direction favors JIT, not significant).
+Break-even ≈5,200 requests (median-based); measured token reduction ≈12,400 per 1,000
+requests. The loose v0.3 learner (36% coverage, 10.9% false-deterministic) would not
+certify at 5% — certified selectivity trades coverage for a *proved* error bound.
+
+### Overhead, caching, parallelism, durability
+
+- **Stage profiling** (n=450 ASTER runs, medians): parse 0.67 ms, check 0.11, lower
+  0.09, prompt construction 0.013, schema generation 0.056, validation 0.019,
+  serialization 0.010 — all ASTER-internal stages ≈**1.3 ms vs ~708 ms model time
+  (0.2%)**. Process spawn (~50 ms) was the largest ASTER cost — eliminated by the
+  daemon (99/100 compiled-program cache hits in the JIT test).
+- **Exact inference cache** (opt-in, daemon-persistent): identical repeat request
+  **966 → 6 ms** (`cache_hit=true` in trace, identical result); single-flight
+  coalescing — 20 concurrent identical requests → 1 leader execution + 19 reuses,
+  27 ms wall.
+- **Lexical semantic cache** (opt-in, daemon only; Jaccard + adaptive per-entry
+  thresholds + schema validation on every hit): 5/8 paraphrase hits, 8/8 answers
+  correct; conflicting-intent and near-identical safety probes → **0 semantic hits,
+  0 false hits** — hard paraphrases fall through to execution. Not embedding-based.
+- **Parallel DAG** (llama-server `--parallel 4`, 4 concurrent infers vs sequential):
+  cold 0.78× (slot/thread contention), warm **2.04×**; a second run measured **2.81×**
+  warm. Multi-slot parallelism works when warm; CPU-bound small models cap the gain.
+  On single-slot backends ASTER parallelism is correctness-only (server serializes).
+- **Routing/cascade**: primary-first with escalation on validation failure or
+  low self-reported confidence; degenerate-output detection (placeholder junk at
+  confidence 1.0 escalates instead of being accepted — the measured SmolLM2 failure
+  mode). Learned per-category policy chose the large model everywhere for this pair
+  (small model was also slower per call: 880–1114 vs 681–1053 ms).
+- **Checkpoint/resume**: completed nodes restored, `act` never re-executed (resume
+  45–49 ms, `model_calls=0`); crash injection (process killed after the `act`
+  checkpoint) → resume added **0 duplicate actions**.
+- **Optimizer**: 9 → 5 IR nodes (constant folding, CSE, DCE on pure compute),
+  semantics preserved.
+- **Feature matrix** (`scripts/matrix_real.py`): **25/25** end-to-end checks on both
+  real models (Qwen2.5-0.5B, SmolLM2-360M) via Ollama — check/fmt/run/plan/trace/
+  budget/verify/init/JIT/bench/eval.
+
+### Honest readings
+
+- Mock numbers measure ASTER overhead and schema conformance only — never model
+  quality. Real 0.5B/360M models are schema-valid under grammar constraints but
+  semantically model-bound (8–70% depending on task); ASTER guarantees *shape and
+  constraints*, not correctness of judgment — that is what `verify` is for.
+- Raw llama is faster per call than ASTER-on-llama in early measurements (median
+  ~1.27–1.33 s vs ~1.52 s): ASTER's tax is spawn, a larger prompt (schema → more
+  prefill), and validation/repair. With the daemon and identical-prompt protocol the
+  tax shrinks to 0–6%.
+- Known backend bug: llama.cpp b12343 (dev) intermittently 500s on grammar requests
+  after sustained use (`Unexpected empty grammar stack`); ASTER's fallback chain
+  (non-strict schema → json_object → capped plain) absorbs it at extra latency.
+  Ollama `/v1` was clean across the full matrix. Prefer a stable backend build.
+- Single machine, CPU-only, tiny models, one backend family per run: treat all
+  numbers as measured facts about *this setup*, not universal claims.
+- llama.cpp is the engine; ASTER is the application-execution layer above it.
+  Neither replaces the other.
