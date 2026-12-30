@@ -337,8 +337,15 @@ fn run(cli: Cli) -> Result<u8> {
             let outcome =
                 execute(&prog, &graph, &input_json, &cfg).map_err(|e| anyhow!("{}", e))?;
             let dir = trace_dir(traces.as_deref());
-            if let Ok(store) = open_store(&dir) {
-                let _ = store.record(&outcome.trace);
+            // Trace loss must be visible: JIT learning silently starves when
+            // traces fail to record (the old code swallowed both errors).
+            match open_store(&dir).and_then(|store| store.record(&outcome.trace)) {
+                Ok(()) => {}
+                Err(e) => eprintln!(
+                    "warning: trace NOT recorded ({}): {} — `optimize`/JIT will not see this run",
+                    dir.display(),
+                    e
+                ),
             }
             println!(
                 "{}",

@@ -763,13 +763,36 @@ pub fn types_compatible(got: &TypeExpr, want: &TypeExpr) -> bool {
     }
 }
 
+/// env()/env_optional() read external state anywhere inside an expression.
+fn expr_has_env(e: &Expr) -> bool {
+    match e {
+        Expr::Env(_) | Expr::EnvOptional(_) => true,
+        Expr::Field(inner, _) => expr_has_env(inner),
+        Expr::Call(_, a) => a.iter().any(expr_has_env),
+        Expr::BinOp(a, _, b) => expr_has_env(a) || expr_has_env(b),
+        Expr::List(a) => a.iter().any(expr_has_env),
+        _ => false,
+    }
+}
+
 pub fn workflow_effects(w: &WorkflowDecl) -> BTreeSet<Effect> {
     let mut s = BTreeSet::new();
     fn walk(stmts: &[Stmt], s: &mut BTreeSet<Effect>) {
         for st in stmts {
             match &st.kind {
-                StmtKind::ComputeLet(..) | StmtKind::Let(..) | StmtKind::Verify { .. } => {
+                StmtKind::ComputeLet(_, e) | StmtKind::Let(_, e) => {
                     s.insert(Effect::Pure);
+                    // env reads are external state: deterministic given the
+                    // environment, but not Pure in the effect lattice.
+                    if expr_has_env(e) {
+                        s.insert(Effect::Read);
+                    }
+                }
+                StmtKind::Verify { asserts, .. } => {
+                    s.insert(Effect::Pure);
+                    if asserts.iter().any(|a| expr_has_env(a)) {
+                        s.insert(Effect::Read);
+                    }
                 }
                 StmtKind::InferLet { .. } => {
                     s.insert(Effect::Inference);

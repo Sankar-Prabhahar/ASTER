@@ -214,9 +214,14 @@ impl TraceStore {
 
 pub fn load_traces_from_dir(dir: &Path) -> Vec<RunTrace> {
     let mut out = Vec::new();
-    if let Ok(store) = TraceStore::open(dir) {
-        if let Ok(v) = store.list(10000) {
-            out.extend(v);
+    // Read-only: never create a trace DB in a foreign directory as a side
+    // effect of reading it (the old code opened the store unconditionally,
+    // leaving an empty traces.db behind in any dir passed to `optimize`).
+    if dir.join("traces.db").exists() {
+        if let Ok(store) = TraceStore::open(dir) {
+            if let Ok(v) = store.list(10000) {
+                out.extend(v);
+            }
         }
     }
     // also JSONL files

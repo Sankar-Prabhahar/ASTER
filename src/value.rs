@@ -251,9 +251,35 @@ fn eval_call(name: &str, args: &[Value]) -> Result<Value, String> {
         },
         "to_text" => Value::Text(a0.as_text()),
         "clamp_int" => {
-            let v = a0.as_i64().unwrap_or(0);
-            let lo = args.get(1).and_then(|x| x.as_i64()).unwrap_or(i64::MIN);
-            let hi = args.get(2).and_then(|x| x.as_i64()).unwrap_or(i64::MAX);
+            // Loud failure on non-numeric input, matching parse_int: a silent 0
+            // (the old unwrap_or(0)) would flow into downstream arithmetic and
+            // scoring as a real value, masking type errors in verify asserts.
+            let v = a0.as_i64().ok_or_else(|| {
+                format!(
+                    "clamp_int requires a numeric first argument, got {}",
+                    a0.type_name()
+                )
+            })?;
+            // Absent bounds mean "unbounded" (documented); present-but-non-numeric
+            // bounds are errors, never silent full-range coercions.
+            let lo = match args.get(1) {
+                Some(x) => x.as_i64().ok_or_else(|| {
+                    format!(
+                        "clamp_int: lower bound must be numeric, got {}",
+                        x.type_name()
+                    )
+                })?,
+                None => i64::MIN,
+            };
+            let hi = match args.get(2) {
+                Some(x) => x.as_i64().ok_or_else(|| {
+                    format!(
+                        "clamp_int: upper bound must be numeric, got {}",
+                        x.type_name()
+                    )
+                })?,
+                None => i64::MAX,
+            };
             if lo > hi {
                 return Err(format!(
                     "clamp_int: lower bound {} exceeds upper bound {}",
@@ -418,6 +444,19 @@ fn cmp_num(l: &Value, r: &Value) -> Option<i32> {
     })
 }
 pub fn values_equal(a: &Value, b: &Value) -> bool {
+    // Exact integer equality first: f64 comparison loses precision beyond 2^53
+    // (2^53+1 == 2^53 would wrongly hold), and ordering comparisons (cmp_num)
+    // are already exact for integers — == must not be laxer than <.
+    let as_exact_int = |v: &Value| -> Option<i64> {
+        match v {
+            Value::Int(i) => Some(*i),
+            Value::Json(j) => j.as_i64(),
+            _ => None,
+        }
+    };
+    if let (Some(x), Some(y)) = (as_exact_int(a), as_exact_int(b)) {
+        return x == y;
+    }
     if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) {
         if matches!(a, Value::Int(_) | Value::Float(_))
             && matches!(b, Value::Int(_) | Value::Float(_))
@@ -563,5 +602,84 @@ mod tests {
             vec![Expr::Int(5), Expr::Int(10), Expr::Int(1)],
         );
         assert!(eval_expr(&clamp_bad, &env).is_err());
+    }
+
+    #[test]
+    fn equality_is_exact_beyond_f64_precision() {
+        // Regression: == used to compare Ints via f64, so 2^53+1 == 2^53
+        // wrongly held while ordering comparisons (<) were exact.
+        let big = 9_007_199_254_740_993i64; // 2^53 + 1
+        let near = 9_007_199_254_740_992i64; // 2^53
+        assert_eq!(
+            bin(Value::Int(big), "==", Value::Int(near)).unwrap(),
+            Value::Bool(false),
+            "2^53+1 must not equal 2^53 under =="
+        );
+        assert_eq!(
+            bin(Value::Int(big), "==", Value::Int(big)).unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            bin(Value::Int(big), "!=", Value::Int(near)).unwrap(),
+            Value::Bool(true)
+        );
+        // Mixed Int/Float still compares numerically (1 == 1.0).
+        assert_eq!(
+            bin(Value::Int(1), "==", Value::Float(1.0)).unwrap(),
+            Value::Bool(true)
+        );
+        // JSON integers use the same exact path.
+        let jbig = Value::Json(serde_json::json!(big));
+        let jnear = Value::Json(serde_json::json!(near));
+        assert_eq!(values_equal(&jbig, &jnear), false);
+    }
+
+    #[test]
+    fn clamp_int_fails_loudly_on_non_numeric_input() {
+        // Regression: clamp_int used to coerce a non-numeric first argument
+        // to 0 silently (unwrap_or(0)), masking type errors downstream.
+        let env = BTreeMap::new();
+        let bad = Expr::Call(
+            "clamp_int".to_string(),
+            vec![Expr::Text("abc".into()), Expr::Int(1), Expr::Int(5)],
+        );
+        assert!(eval_expr(&bad, &env).is_err(), "non-numeric value must fail loudly");
+        let bad_bound = Expr::Call(
+            "clamp_int".to_string(),
+            vec![Expr::Int(3), Expr::Text("lo".into()), Expr::Int(5)],
+        );
+        assert!(eval_expr(&bad_bound, &env).is_err(), "non-numeric bound must fail loudly");
+        // Numeric paths unchanged, including absent bounds (unbounded).
+        assert_eq!(
+            eval_expr(
+                &Expr::Call(
+                    "clamp_int".to_string(),
+                    vec![Expr::Int(9), Expr::Int(1), Expr::Int(5)]
+                ),
+                &env
+            )
+            .unwrap(),
+            Value::Int(5)
+        );
+        assert_eq!(
+            eval_expr(
+                &Expr::Call("clamp_int".to_string(), vec![Expr::Int(9)]),
+                &env
+            )
+            .unwrap(),
+            Value::Int(9)
+        );
+        // Float truncates to Int as before (as_i64 semantics).
+        assert_eq!(
+            eval_expr(
+                &Expr::Call(
+                    "clamp_int".to_string(),
+                    vec![Expr::Float(2.9), Expr::Int(0), Expr::Int(5)]
+                ),
+                &env
+            )
+            .unwrap(),
+            Value::Int(2)
+        );
     }
 }

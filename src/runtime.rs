@@ -1182,11 +1182,18 @@ fn execute_heavy(
                 let provider = build_provider(prog, pname, force_mock);
                 // Exact inference cache (opt-in): key covers provider/model, instruction,
                 // input, schema and sampling config. Cached values were validated before storing.
-                let cache_key = hash_value(
-                    &serde_json::json!({"provider": pname, "model": provider.name(), "instruction": instruction, "input": input_val.to_json(), "schema": schema_name, "temp": temp, "max_out": call_max_out}),
-                );
-                if inference_cache_enabled() {
-                    if let Some((v, pt, ct)) = inference_cache_get(&cache_key) {
+                // The key hashes the entire input value, so it is computed ONLY when the
+                // cache is enabled — with the cache off (default) it was pure waste.
+                let cache_enabled = inference_cache_enabled();
+                let cache_key = if cache_enabled {
+                    Some(hash_value(
+                        &serde_json::json!({"provider": pname, "model": provider.name(), "instruction": instruction, "input": input_val.to_json(), "schema": schema_name, "temp": temp, "max_out": call_max_out}),
+                    ))
+                } else {
+                    None
+                };
+                if let Some(key) = &cache_key {
+                    if let Some((v, pt, ct)) = inference_cache_get(key) {
                         return Ok((
                             v,
                             pt,
@@ -1295,8 +1302,8 @@ fn execute_heavy(
                     }
                 }
                 if let Some((v, pt, ct, prof)) = accepted {
-                    if inference_cache_enabled() {
-                        inference_cache_put(&cache_key, v.clone(), pt, ct);
+                    if let Some(key) = &cache_key {
+                        inference_cache_put(key, v.clone(), pt, ct);
                     }
                     return Ok((v, pt, ct, prof));
                 }
@@ -1409,15 +1416,23 @@ fn execute_tool(
                 &hash_value(&serde_json::json!({"seed": seed, "input": input_val.to_json()}))[..8]
             );
             let audit = serde_json::json!({"tool": tool, "ticket_id": ticket_id, "idempotency_key": idem, "input_hash": hash_value(&input_val.to_json()), "at": now_iso()});
-            let _ = std::fs::create_dir_all(".aster/actions");
-            let _ = std::fs::OpenOptions::new()
+            // The audit trail is part of the action's contract: an external
+            // action that cannot be logged must fail loudly, never succeed
+            // silently unlogged (the old code discarded these write errors).
+            std::fs::create_dir_all(".aster/actions")
+                .map_err(|e| format!("act '{}': cannot create audit dir: {}", tool, e))?;
+            use std::io::Write;
+            std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(".aster/actions/audit.jsonl")
-                .and_then(|mut f| {
-                    use std::io::Write;
-                    writeln!(f, "{}", audit)
-                });
+                .and_then(|mut f| writeln!(f, "{}", audit))
+                .map_err(|e| {
+                    format!(
+                        "act '{}': audit log write failed: {} — refusing an unlogged external action",
+                        tool, e
+                    )
+                })?;
             Value::Map(
                 [
                     ("ticket_id".to_string(), Value::Text(ticket_id)),
