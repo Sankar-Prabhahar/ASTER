@@ -19,17 +19,24 @@ workflow analyze(input: Text) -> Analysis {
     }
 
     parallel {
+        // Per-infer caps: concurrent siblings each reserve their cap BEFORE
+        // dispatch (atomic-reservation security semantics), so 2x500 fits the
+        // 1000-token workflow budget exactly. Without per-infer caps both
+        // siblings would demand the full 1000 and the second would be
+        // refused even though actual usage (~34 tokens) never exceeds it.
         let a = infer local {
             input: input
             instruction: "Analyze the supplied information."
             output: Analysis
             temperature: 0.0
+            max_output_tokens: 500
         }
         let b = infer local {
             input: input
             instruction: "Analyze findings again."
             output: Analysis
             temperature: 0.0
+            max_output_tokens: 500
         }
     }
 

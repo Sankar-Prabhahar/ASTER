@@ -892,31 +892,70 @@ fn run(cli: Cli) -> Result<u8> {
                 checkpoint_dir: None,
                 resume_from: None,
             };
-            let run_n = |g: &aster_lib::ir::AirGraph, label: &str| -> (Vec<f64>, i64, i64) {
-                let mut times = Vec::new();
-                let mut calls = 0i64;
-                let mut toks = 0i64;
-                let mut failures: Vec<String> = Vec::new();
-                for _ in 0..runs.max(1) {
+            // Interleaved measurement: arms run as adjacent pairs per iteration
+            // and the order alternates. A sequential baseline-then-optimized
+            // layout biases the comparison — the first arm pays cold-start costs
+            // (page cache, governor warm-up, pure-cache fill) and hands the
+            // second arm a warmed process. Pairing cancels drift; alternating
+            // the order cancels first-mover advantage. No arm gets a warmer
+            // process than the other.
+            let n_runs = runs.max(1);
+            let mut base_t: Vec<f64> = Vec::new();
+            let mut opt_t: Vec<f64> = Vec::new();
+            let mut base_calls = 0i64;
+            let mut opt_calls = 0i64;
+            let mut base_toks = 0i64;
+            let mut opt_toks = 0i64;
+            let mut base_fail: Vec<String> = Vec::new();
+            let mut opt_fail: Vec<String> = Vec::new();
+            for i in 0..n_runs {
+                let first_is_base = i % 2 == 0;
+                for slot in 0..2 {
+                    let is_base = if first_is_base { slot == 0 } else { slot == 1 };
+                    let g = if is_base { &graph } else { &opt_graph };
                     let t0 = Instant::now();
-                    match execute(&prog, g, &input_json, &cfg) {
+                    let r = execute(&prog, g, &input_json, &cfg);
+                    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    match r {
                         Ok(o) => {
-                            calls += o.model_calls;
-                            toks += o.completion_tokens.unwrap_or(0);
+                            if is_base {
+                                base_calls += o.model_calls;
+                                base_toks += o.completion_tokens.unwrap_or(0);
+                            } else {
+                                opt_calls += o.model_calls;
+                                opt_toks += o.completion_tokens.unwrap_or(0);
+                            }
                         }
-                        Err(e) => failures.push(e),
+                        Err(e) => {
+                            if is_base {
+                                base_fail.push(e)
+                            } else {
+                                opt_fail.push(e)
+                            }
+                        }
                     }
-                    times.push(t0.elapsed().as_secs_f64() * 1000.0);
+                    if is_base {
+                        base_t.push(ms)
+                    } else {
+                        opt_t.push(ms)
+                    }
                 }
+            }
+            let report = |label: &str,
+                          mut times: Vec<f64>,
+                          calls: i64,
+                          toks: i64,
+                          failures: &[String]| -> Vec<f64> {
                 times.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 println!("{}: n={} failures={}/{} avg={:.2}ms p50={:.2}ms p95={:.2}ms model_calls/run={:.1} completion_tokens/run={:.1}", label, times.len(), failures.len(), times.len(), times.iter().sum::<f64>() / times.len() as f64, pct(&times, 50), pct(&times, 95), calls as f64 / times.len() as f64, toks as f64 / times.len() as f64);
                 if let Some(first) = failures.first() {
                     println!("{}: first failure: {}", label, first);
                 }
-                (times, calls, toks)
+                times
             };
-            let (base_t, _, _) = run_n(&graph, "baseline");
-            let (opt_t, _, _) = run_n(&opt_graph, "optimized");
+            println!("method: arms interleaved per run, order alternating (cancels cold-start and first-mover cache bias)");
+            let base_t = report("baseline", base_t, base_calls, base_toks, &base_fail);
+            let opt_t = report("optimized", opt_t, opt_calls, opt_toks, &opt_fail);
             for n in &notes {
                 println!("optimizer: {}", n);
             }
@@ -1101,6 +1140,8 @@ fn cmd_eval(
     });
     let txt = std::fs::read_to_string(dataset)
         .with_context(|| format!("cannot read dataset {}", dataset.display()))?;
+    // Enum domains are fixed for the whole eval: build once, not per row.
+    let prog_enums = prog.enum_map();
     let mut rows_out: Vec<serde_json::Value> = Vec::new();
     let mut errors = 0usize;
     let mut valid = 0usize;
@@ -1188,7 +1229,7 @@ fn cmd_eval(
                     Some(sc) => aster_lib::provider::validate_against_schema(
                         &aster_lib::value::Value::from_json(&result_json),
                         sc,
-                        &prog.enum_map(),
+                        &prog_enums,
                     )
                     .is_ok(),
                     None => true,
@@ -1587,7 +1628,39 @@ fn cmd_lsp() -> Result<u8> {
 // ---- Persistent daemon (aster serve) ----
 // Eliminates per-run process spawn (~50 ms measured) and caches compiled
 // programs (parse+check+lower) keyed by source hash across requests.
-type ProgramCache = Arc<Mutex<HashMap<String, (Program, aster_lib::ir::AirGraph)>>>;
+// Entries are Arc'd: a cache hit is a refcount bump, not a deep clone of the
+// whole program per request.
+type ProgramCache = Arc<Mutex<HashMap<String, Arc<(Program, aster_lib::ir::AirGraph)>>>>;
+
+/// Process-wide cache of parsed specialized artifacts keyed by path, invalidated
+/// by (mtime, size). Without it the daemon re-reads and re-parses the artifact
+/// JSON (graph + learned rules, often tens of KB) on EVERY request — measured
+/// waste in JIT eval loops that pass the same artifact hundreds of times.
+fn load_specialized_cached(path: &Path) -> Option<SpecializedWorkflow> {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<
+        Mutex<HashMap<PathBuf, (std::time::SystemTime, u64, SpecializedWorkflow)>>,
+    > = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?;
+    let size = meta.len();
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = guard.get(path) {
+            if hit.0 == mtime && hit.1 == size {
+                return Some(hit.2.clone());
+            }
+        }
+    }
+    let txt = std::fs::read_to_string(path).ok()?;
+    let spec: SpecializedWorkflow = serde_json::from_str(&txt).ok()?;
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.to_path_buf(), (mtime, size, spec.clone()));
+    Some(spec)
+}
 
 struct SemanticEntry {
     tokens: std::collections::BTreeSet<String>,
@@ -1770,10 +1843,15 @@ fn process_run(
     let key = aster_lib::trace::hash_value(&serde_json::json!(source))
         + "@"
         + wf_name.as_deref().unwrap_or("");
-    let (prog, graph, cache_hit, compile_ms) = {
+    let cached: Arc<(Program, aster_lib::ir::AirGraph)>;
+    let cache_hit: bool;
+    let compile_ms: f64;
+    {
         let guard = state.cache.lock().unwrap();
         if let Some(hit) = guard.get(&key) {
-            (hit.0.clone(), hit.1.clone(), true, 0.0)
+            cached = hit.clone();
+            cache_hit = true;
+            compile_ms = 0.0;
         } else {
             drop(guard);
             let t_c = Instant::now();
@@ -1804,14 +1882,15 @@ fn process_run(
             };
             let graph = aster_lib::ir::lower(&prog, &w);
             let cms = t_c.elapsed().as_secs_f64() * 1000.0;
-            state
-                .cache
-                .lock()
-                .unwrap()
-                .insert(key.clone(), (prog.clone(), graph.clone()));
-            (prog, graph, false, cms)
+            let arc = Arc::new((prog, graph));
+            state.cache.lock().unwrap().insert(key.clone(), arc.clone());
+            cached = arc;
+            cache_hit = false;
+            compile_ms = cms;
         }
-    };
+    }
+    let prog = &cached.0;
+    let graph = &cached.1;
     let input_json: serde_json::Value = req
         .get("input")
         .cloned()
@@ -1899,11 +1978,7 @@ fn process_run(
     let spec: Option<SpecializedWorkflow> = req
         .get("specialized_path")
         .and_then(|v| v.as_str())
-        .and_then(|p| {
-            std::fs::read_to_string(p)
-                .ok()
-                .and_then(|t| serde_json::from_str::<SpecializedWorkflow>(&t).ok())
-        });
+        .and_then(|p| load_specialized_cached(std::path::Path::new(p)));
     let cfg = RuntimeConfig {
         force_mock: mock_req,
         record_content: std::env::var("ASTER_RECORD_CONTENT")

@@ -202,6 +202,23 @@ pub fn reachable_from_return(g: &AirGraph) -> BTreeSet<usize> {
     reach
 }
 
+/// Cache-key input for pure nodes: the rendered expression plus the values of
+/// ONLY the variables the expression actually references. A pure expression's
+/// result cannot depend on variables it never reads, so unrelated environment
+/// changes must not invalidate the entry (and serializing the whole environment
+/// per compute node was O(env) waste).
+pub fn pure_key_input(e: &Expr, env: &BTreeMap<String, Value>) -> serde_json::Value {
+    let mut vs = Vec::new();
+    e.vars(&mut vs);
+    let mut m = serde_json::Map::new();
+    for v in vs {
+        if let Some(vv) = env.get(&v) {
+            m.insert(v, vv.to_json());
+        }
+    }
+    serde_json::json!({"expr": e.render(), "env": m})
+}
+
 /// Cache key for pure deterministic ops (content-addressed).
 pub fn pure_cache_key(node: &Node, input_json: &serde_json::Value) -> String {
     use sha2::{Digest, Sha256};
@@ -214,4 +231,41 @@ pub fn pure_cache_key(node: &Node, input_json: &serde_json::Value) -> String {
             .as_bytes(),
     );
     hex::encode(h.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pure_key_ignores_unrelated_variables_and_tracks_referenced_ones() {
+        let env_a: BTreeMap<String, Value> = [
+            ("a".to_string(), Value::Int(1)),
+            ("b".to_string(), Value::Int(99)),
+        ]
+        .into_iter()
+        .collect();
+        let env_b: BTreeMap<String, Value> = [
+            ("a".to_string(), Value::Int(1)),
+            ("b".to_string(), Value::Int(-5)),
+        ]
+        .into_iter()
+        .collect();
+        let env_c: BTreeMap<String, Value> = [
+            ("a".to_string(), Value::Int(2)),
+            ("b".to_string(), Value::Int(99)),
+        ]
+        .into_iter()
+        .collect();
+        let e = Expr::BinOp(
+            Box::new(Expr::Var("a".into())),
+            "+".into(),
+            Box::new(Expr::Int(1)),
+        );
+        // Unrelated variable b differs -> identical key (the cached result is
+        // still valid: the expression never reads b).
+        assert_eq!(pure_key_input(&e, &env_a), pure_key_input(&e, &env_b));
+        // Referenced variable a differs -> different key.
+        assert_ne!(pure_key_input(&e, &env_a), pure_key_input(&e, &env_c));
+    }
 }

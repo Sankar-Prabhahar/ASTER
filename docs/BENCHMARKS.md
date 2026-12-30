@@ -448,6 +448,76 @@ across draws, hand-authored stress templates seen during v1 diagnosis, single
 model/backend, and v1/v2 refusals show draw sensitivity. Fixture:
 `fixtures/template_disjoint_bench_results_v3.json`.
 
+## Matrix re-verification and the parallel.ast fix (2026-12-30)
+
+The "25/25 on both models" matrix claim above dates from 2026-12-13 and
+predates the atomic output-reservation change (dd37a18). Re-verified
+2026-12-30 (Qwen2.5-0.5B-Instruct via Ollama, this machine): **24/25** —
+`run parallel` failed with `budget exceeded: max_output_tokens=1000 exceeded
+(used 1000)`.
+
+Diagnosis: `examples/parallel.ast` was mis-specified, not a regression — two
+full-capacity infers (each demanding the whole 1000-token workflow output
+budget) run concurrently, and concurrent siblings each reserve their per-call
+cap BEFORE dispatch (the security-critical behavior pinned by
+`audit_parallel_output_reservation_blocks_sibling_before_dispatch`: before the
+atomic reservation, both siblings read the same allowance and both sent
+max_tokens=8 against one 8-token budget). The second sibling was therefore
+refused even though actual usage (~34 tokens) never exceeded the budget. The
+old binary (pre-2026-12-30 changes) fails identically — pre-existing.
+
+Fix: per-infer `max_output_tokens: 500` on both siblings (2x500 = budget
+exactly — the mechanism the language provides; the security test uses the same
+pattern). Added checker diagnostic **WARN004**: a parallel block whose
+per-call output caps sum above the workflow's max_output_tokens now warns at
+check time instead of failing cryptically at runtime (decide's fixed 64-token
+cap counts; nested blocks recurse). Pinned by
+`checker_warns_when_parallel_output_caps_exceed_budget`.
+
+Post-fix matrix result (2026-12-30, v2 binary, Qwen2.5-0.5B via Ollama):
+**25/25 passed** — including `run parallel` and the labeled-accuracy checks
+(mock 6/6 valid+correct; real 5/6 valid, 5/6 correct, matching the 2026-12-13
+baseline for this model).
+
+## Engine-overhead measurements and fairness protocol (2026-12-30)
+
+These are ASTER-overhead numbers, NOT inference speedups (the rule below still
+applies to model-time claims).
+
+**Trace store was the daemon's dominant per-request cost.** Measured on this
+machine (100-record tight loop, fresh DBs): default journal mode 8.6ms/record;
+WAL 1.79ms; WAL + synchronous=NORMAL 0.48ms (18x). `TraceStore::open` now sets
+WAL + NORMAL. Durability, stated honestly: application/process crash — the
+failure mode `crash_eval.py` tests — is fully durable (committed transactions
+live in the WAL file); OS/power loss may lose the most recent un-fsynced trace
+tail (sub-second window). Traces are observability/JIT input, not correctness
+state; `act` checkpoints (atomic rename + fsync in runtime.rs) are unaffected.
+
+**Interleaved daemon A/B** (both daemons live simultaneously, requests
+alternated, fresh trace DB per arm, identical mock workflow, n=40): delete-mode
+median 10.41ms / mean 11.42ms vs WAL median 3.18ms / mean 4.13ms — ~3.3x median
+per request. Outliers hit both arms at the same requests (machine contention,
+not journal mode).
+
+**`aster bench` now interleaves arms per run with alternating order** (was
+baseline-then-optimized). The sequential layout biased comparisons: the first
+arm paid cold-start costs (page cache, governor warm-up, pure-cache fill) and
+handed the second arm a warmed process. Pairing cancels drift; alternating the
+order cancels first-mover advantage. No arm gets a warmer process than the other.
+
+**Real-endpoint A/B fairness** (client vs client, same model server): both arms
+talk to the same Ollama server (shared, identical model/KV state); interleaved
+pairs; explicit warmup discarded; CPU affinity pinned for the client processes;
+classification results compared alongside latency. Client processes are
+~20–50MB and identical in both arms; the memory-heavy process (the model
+server) is shared by both arms, so per-arm memory caps would distort rather
+than de-bias the comparison.
+
+**Pure-compute cache keying**: the pure cache now keys on the values of only
+the variables an expression references (previously the whole environment —
+O(env) serialization per compute node and invalidation on unrelated changes).
+A pure expression's result cannot depend on variables it never reads.
+
 ## Protocol for future claims
 
 Same model/version, prompts, temperature, dataset, hardware; report task +

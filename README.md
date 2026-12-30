@@ -66,7 +66,7 @@ for a real model when real mode is requested.
 | `aster inspect <file>` / `aster plan <file> [--format dot\|mermaid]` | typed IR + execution plan |
 | `aster trace list\|show <run-id>` | SQLite trace history (hashes only by default) |
 | `aster optimize <file> --traces dir [--eval holdout.jsonl]` | Cognitive JIT artifact + validation report |
-| `aster bench <file> --runs N` | baseline vs optimized, break-even, no fabricated speedups |
+| `aster bench <file> --runs N` | baseline vs optimized (interleaved per run, order alternating), break-even, no fabricated speedups |
 | `aster eval <file> --dataset d.jsonl [--mock] [--out r.json]` | accuracy/validity/latency/token/call report on a JSONL dataset; flags deterministic coverage and false-deterministic answers |
 | `aster lsp` | language server over stdio: diagnostics, hover, completion, formatting, symbols |
 | `aster doctor` | environment diagnostics (credentials redacted) |

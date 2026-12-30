@@ -117,6 +117,18 @@ impl TraceStore {
         std::fs::create_dir_all(dir)?;
         let db_path = dir.join("traces.db");
         let conn = Connection::open(&db_path)?;
+        // WAL + synchronous=NORMAL: measured 8.6ms -> 0.48ms per trace record
+        // (18x) on this machine; the trace write was the daemon's dominant
+        // per-request cost. Durability trade, stated honestly:
+        // - application/process crash (the failure mode crash_eval.py tests):
+        //   fully durable — committed transactions live in the WAL file.
+        // - OS/power loss: the most recent un-fsynced trace tail (sub-second
+        //   window) may be lost. Traces are observability/JIT input, not
+        //   correctness state; act side-effect checkpoints use a separate
+        //   atomic-rename + fsync path (runtime.rs) and are unaffected.
+        // journal_mode is persistent in the DB file (existing delete-mode DBs
+        // are migrated on first open); synchronous is per-connection.
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         conn.execute_batch("CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, workflow TEXT, started_at TEXT, duration_ms REAL, success INTEGER, model_calls INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, fallback INTEGER, fallback_reason TEXT, trace_json TEXT);")?;
         Ok(Self {
             db_path,
@@ -209,6 +221,23 @@ impl TraceStore {
     }
     pub fn db_file(&self) -> String {
         self.db_path.display().to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deterministic guard for the WAL trace-store configuration (measured
+    /// 18x faster trace writes than the default journal mode; see TraceStore::open).
+    #[test]
+    fn trace_store_uses_wal_journal_mode() {
+        let store = TraceStore::in_memory().unwrap();
+        let conn = store.conn.lock().unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_lowercase(), "wal", "trace store must use WAL");
     }
 }
 

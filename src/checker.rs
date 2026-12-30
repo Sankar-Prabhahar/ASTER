@@ -229,6 +229,18 @@ fn check_workflow(p: &Program, w: &WorkflowDecl, diags: &mut Vec<Diagnostic>) {
         &mut has_return,
         &w.ret,
     );
+    // Preflight hint for the conservative-reservation failure class: concurrent
+    // siblings each reserve their per-call output cap before dispatch, so a
+    // parallel block whose caps sum above the workflow's max_output_tokens
+    // fails loudly at runtime (by design — see the atomic-reservation security
+    // tests). Surface it at check time instead of at execution.
+    let mut budget_out_cap: Option<i64> = None;
+    for st in &w.stmts {
+        if let StmtKind::Budget(b) = &st.kind {
+            budget_out_cap = b.max_output_tokens;
+        }
+    }
+    warn_parallel_output_caps(&w.stmts, budget_out_cap, diags);
     if !has_return {
         diags.push(Diagnostic {
             code: "TYPE020".into(),
@@ -820,6 +832,54 @@ pub fn workflow_effects(w: &WorkflowDecl) -> BTreeSet<Effect> {
     }
     s
 }
+/// Sum of effective per-call output caps demanded by a parallel block:
+/// per-infer overrides, else the workflow budget cap (mirrors the runtime's
+/// `node.max_output_tokens.or(budget)`); each `decide` reserves a fixed
+/// 64-token cap per call (complete_choice).
+fn parallel_infer_cap_sum(stmts: &[Stmt], budget_cap: i64) -> i64 {
+    let mut sum = 0i64;
+    for st in stmts {
+        match &st.kind {
+            StmtKind::InferLet {
+                max_output_tokens, ..
+            } => sum += max_output_tokens.unwrap_or(budget_cap),
+            StmtKind::DecideLet { .. } => sum += 64,
+            StmtKind::Parallel(inner) => sum += parallel_infer_cap_sum(inner, budget_cap),
+            _ => {}
+        }
+    }
+    sum
+}
+
+fn warn_parallel_output_caps(
+    stmts: &[Stmt],
+    budget_cap: Option<i64>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let cap = match budget_cap {
+        Some(c) => c,
+        None => return,
+    };
+    for st in stmts {
+        if let StmtKind::Parallel(inner) = &st.kind {
+            let sum = parallel_infer_cap_sum(inner, cap);
+            if sum > cap {
+                diags.push(Diagnostic {
+                    code: "WARN004".into(),
+                    message: format!(
+                        "parallel block: per-call output caps sum to {} but max_output_tokens is {} — concurrent siblings reserve their cap before dispatch, so the budget must cover the sum; add per-infer max_output_tokens (or raise the budget) or inference fails loudly at runtime",
+                        sum, cap
+                    ),
+                    line: st.span.line,
+                    col: st.span.col,
+                    is_error: false,
+                });
+            }
+            warn_parallel_output_caps(inner, budget_cap, diags);
+        }
+    }
+}
+
 pub fn effect_name(e: Effect) -> &'static str {
     match e {
         Effect::Pure => "Pure",

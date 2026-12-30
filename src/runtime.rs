@@ -822,15 +822,12 @@ fn execute_pure(
     cache: &mut HashMap<String, Value>,
 ) -> Result<Value, String> {
     if let Some(e) = &node.expr {
-        // content-addressed cache for pure compute keyed by expr + dep values
-        let mut dep_vals = serde_json::Map::new();
-        for d in &node.deps {
-            let _ = d;
-        }
-        for (k, v) in env.iter() {
-            dep_vals.insert(k.clone(), v.to_json());
-        }
-        let key_input = serde_json::json!({"expr": e.render(), "env": dep_vals});
+        // content-addressed cache for pure compute keyed by expr + the values
+        // of ONLY the variables it references. Keying on the whole environment
+        // (the old behavior) serialized O(env) per compute node and invalidated
+        // entries when unrelated variables changed — a pure expr's result cannot
+        // depend on variables it never reads.
+        let key_input = crate::optimizer::pure_key_input(e, env);
         let key = crate::optimizer::pure_cache_key(node, &key_input);
         if let Some(v) = cache.get(&key).cloned() {
             cache.insert(format!("hit:{}", node.id), v.clone());
@@ -1178,6 +1175,11 @@ fn execute_heavy(
             // escalations and each provider's own fallback chain), for budget accounting.
             let mut total_calls: i64 = 0;
             let mut total_repairs: i64 = 0;
+            // Version stamps are pure functions of the node + program: compute
+            // once instead of regenerating schema JSON + sha256 per attempt.
+            let prompt_version = Some(hash_value(&serde_json::json!(instruction)));
+            let schema_version = schema
+                .map(|sc| hash_value(&crate::provider::field_schema_jsons(sc, &prog.enum_map())));
             for (pi, pname) in provider_names.iter().enumerate() {
                 let provider = build_provider(prog, pname, force_mock);
                 // Exact inference cache (opt-in): key covers provider/model, instruction,
@@ -1247,10 +1249,8 @@ fn execute_heavy(
                         escalations,
                         cache_hit: false,
                         model_id: Some(provider.name().to_string()),
-                        prompt_version: Some(hash_value(&serde_json::json!(instruction))),
-                        schema_version: schema.map(|sc| {
-                            hash_value(&crate::provider::field_schema_jsons(sc, &prog.enum_map()))
-                        }),
+                        prompt_version: prompt_version.clone(),
+                        schema_version: schema_version.clone(),
                         schema_valid: None,
                         model_calls: total_calls,
                     };

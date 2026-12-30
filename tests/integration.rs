@@ -2655,3 +2655,84 @@ workflow w(x: Text) -> Json {
         "empty ASTER_DAEMON_TOKEN must fail closed"
     );
 }
+
+#[test]
+fn checker_warns_when_parallel_output_caps_exceed_budget() {
+    // WARN004: concurrent siblings reserve their per-call output cap before
+    // dispatch (atomic-reservation security semantics), so a parallel block
+    // whose caps sum above max_output_tokens fails loudly at runtime. The
+    // checker must surface this class before runtime.
+    let src = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    budget { max_output_tokens: 100 timeout: 20s max_concurrency: 2 }
+    parallel {
+        let t1 = infer local { input: x instruction: "one" output: T temperature: 0.0 }
+        let t2 = infer local { input: x instruction: "two" output: T temperature: 0.0 }
+    }
+    verify t1 { assert length(t1.a) > 0 }
+    return t1
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let codes: Vec<String> = audit_check(&p).iter().map(|d| d.code.clone()).collect();
+    assert!(
+        codes.contains(&"WARN004".to_string()),
+        "expected WARN004 for 2x100 > 100 budget, got {:?}",
+        codes
+    );
+
+    // With per-infer caps fitting the budget (2x50 <= 100): no WARN004.
+    let src_ok =
+        src.replace("output: T temperature: 0.0 }", "output: T temperature: 0.0 max_output_tokens: 50 }");
+    let p2 = audit_parse(&src_ok).unwrap();
+    let codes2: Vec<String> = audit_check(&p2).iter().map(|d| d.code.clone()).collect();
+    assert!(
+        !codes2.contains(&"WARN004".to_string()),
+        "WARN004 must not fire when caps fit the budget: {:?}",
+        codes2
+    );
+
+    // decide caps count too: 4 decides x 64 = 256 > 100 budget.
+    let src_decide = r#"
+provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+workflow w(x: Text) -> Text {
+    budget { max_output_tokens: 100 timeout: 20s max_concurrency: 4 }
+    parallel {
+        let a = decide local { input: x choices: ["one", "two"] }
+        let b = decide local { input: x choices: ["one", "two"] }
+    }
+    return a
+}
+"#;
+    let p3 = audit_parse(src_decide).unwrap();
+    let codes3: Vec<String> = audit_check(&p3).iter().map(|d| d.code.clone()).collect();
+    assert!(
+        codes3.contains(&"WARN004".to_string()),
+        "expected WARN004 for 2x64 decides > 100 budget, got {:?}",
+        codes3
+    );
+
+    // The shipped parallel examples must be warning-free for this class.
+    for f in [
+        "examples/ticket.ast",
+        "examples/parallel.ast",
+        "examples/parallel_decide.ast",
+    ] {
+        let txt = std::fs::read_to_string(format!(
+            "{}/{}",
+            env!("CARGO_MANIFEST_DIR"),
+            f
+        ))
+        .unwrap();
+        let p4 = audit_parse(&txt).unwrap();
+        let codes4: Vec<String> = audit_check(&p4).iter().map(|d| d.code.clone()).collect();
+        assert!(
+            !codes4.contains(&"WARN004".to_string()),
+            "{} must not trigger WARN004: {:?}",
+            f,
+            codes4
+        );
+    }
+}
