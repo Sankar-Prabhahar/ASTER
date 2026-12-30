@@ -511,7 +511,11 @@ impl AirGraph {
             for id in &ready {
                 done.insert(*id);
             }
-            remaining.retain(|id| !ready.contains(id));
+            // HashSet membership for the retain: Vec::contains made this
+            // O(n^3)-ish on large graphs. `ready` keeps id order, so the
+            // emitted levels are identical.
+            let ready_set: std::collections::HashSet<usize> = ready.iter().copied().collect();
+            remaining.retain(|id| !ready_set.contains(id));
             levels.push(ready);
         }
         levels

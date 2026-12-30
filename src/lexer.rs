@@ -17,6 +17,11 @@ pub struct Token {
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>> {
+    // Strip a leading UTF-8 BOM: Windows editors/PowerShell routinely write
+    // .ast files with one, and it otherwise lexes as Sym("\u{feff}") ->
+    // PARSE005 at 1:1. Stripping here covers every entry point (CLI, daemon,
+    // LSP, library); files without a BOM are unaffected.
+    let src = src.trim_start_matches('\u{feff}');
     let b: Vec<char> = src.chars().collect();
     let mut i = 0usize;
     let mut line = 1usize;

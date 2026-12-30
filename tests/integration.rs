@@ -1230,6 +1230,13 @@ fn spawn_counting_http_raw(delay_ms: u64, body: String) -> CountingHttp {
                     }
                 }
             }
+            // Count only connections that actually completed an HTTP request
+            // (request headers seen). Stray bare-TCP connects — port races,
+            // probes, scanners — must not inflate request counts in the
+            // zero-request proofs (e.g. budget rejection before dispatch).
+            // Real requests (valid or malformed JSON) still count exactly as
+            // before; the security assertions are unchanged in strength.
+            let complete_request = buf.windows(4).position(|w| w == b"\r\n\r\n").is_some();
             if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                 let payload = String::from_utf8_lossy(&buf[pos + 4..]).to_string();
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&payload) {
@@ -1246,7 +1253,9 @@ fn spawn_counting_http_raw(delay_ms: u64, body: String) -> CountingHttp {
             );
             let _ = stream.write_all(resp.as_bytes());
             let _ = stream.flush();
-            count += 1;
+            if complete_request {
+                count += 1;
+            }
         }
         count
     });
@@ -1768,32 +1777,51 @@ workflow w(x: Text) -> T {
 fn audit_daemon_rejects_oversized_request_body() {
     use std::io::{Read, Write};
     use std::process::Command;
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
     let bin = env!("CARGO_BIN_EXE_aster");
-    let mut child = Command::new(bin)
-        .args(["serve", "--port", &port.to_string(), "--mock"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stream = None;
-    for _ in 0..100 {
-        if let Ok(s) = std::net::TcpStream::connect(("127.0.0.1", port)) {
-            stream = Some(s);
-            break;
+    // The port can be taken between the probe and the daemon bind (the race
+    // documented in the bearer-token test): retry with a fresh port and a
+    // health probe instead of failing the security suite on an unrelated bind
+    // race. The assertion strength is unchanged: an aster daemon must answer
+    // 413 to a declared-huge body.
+    let mut attempts = 0;
+    let (mut child, port) = loop {
+        attempts += 1;
+        assert!(attempts <= 5, "daemon never became healthy on 5 attempts");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let mut child = Command::new(bin)
+            .args(["serve", "--port", &port.to_string(), "--mock"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let healthy = (0..100).any(|_| {
+            let mut stream = match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(s) => s,
+                Err(_) => return false,
+            };
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .ok();
+            if stream
+                .write_all(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+                .is_err()
+            {
+                return false;
+            }
+            let _ = stream.flush();
+            let mut resp = String::new();
+            let _ = stream.read_to_string(&mut resp);
+            resp.contains("200")
+        });
+        if healthy {
+            break (child, port);
         }
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    }
-    let mut stream = match stream {
-        Some(s) => s,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("daemon did not start on port {}", port);
-        }
+        let _ = child.kill();
+        let _ = child.wait();
     };
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .ok();
@@ -2526,10 +2554,25 @@ fn security_daemon_limits_concurrent_connections() {
         s.flush().unwrap();
         held.push(s);
     }
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let third = health(port).unwrap_or_default();
+    // Poll instead of a fixed sleep: under full-suite parallel load the
+    // accept loop can take longer than any safe fixed delay to pick up the
+    // two stalled connections. Each non-503 probe is a completed /health
+    // request that releases its own slot again (harmless); the assertion
+    // strength is unchanged — while both slots are held, an extra connection
+    // MUST be refused with 503. (A fixed 300ms window raced thread scheduling
+    // and flaked under load; the property under test is unaffected.)
+    let mut third = String::new();
+    let mut got_503 = false;
+    for _ in 0..100 {
+        third = health(port).unwrap_or_default();
+        if third.contains("503") {
+            got_503 = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
     assert!(
-        third.contains("503"),
+        got_503,
         "third concurrent connection must be refused with 503, got: {}",
         third
     );
@@ -2735,4 +2778,138 @@ workflow w(x: Text) -> Text {
             codes4
         );
     }
+}
+
+#[test]
+fn fmt_roundtrip_preserves_backslashes_and_quotes() {
+    // Regression: Expr::Text/instruction rendering escaped `"` but not `\`,
+    // so `aster fmt` on a literal containing a backslash silently changed its
+    // value (the lexer treats `\x` as escape-x: `"a\b"` re-parsed as `"ab"`).
+    let src = r#"provider local = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let r = infer local { input: x instruction: "Classify \"quoted\" and \\ backslash." output: T temperature: 0.0 }
+    return r
+}
+"#;
+    let p = audit_parse(src).unwrap();
+    let fmted = p.format();
+    let p2 = audit_parse(&fmted).unwrap();
+    let instr = |prog: &aster_lib::ast::Program| -> String {
+        for st in &prog.workflows[0].stmts {
+            if let aster_lib::ast::StmtKind::InferLet { instruction, .. } = &st.kind {
+                return instruction.clone();
+            }
+        }
+        String::new()
+    };
+    assert!(
+        instr(&p).contains('\\'),
+        "test premise: the instruction contains a backslash"
+    );
+    assert_eq!(
+        instr(&p),
+        instr(&p2),
+        "instruction changed across fmt round-trip"
+    );
+    assert_eq!(
+        p.format(),
+        p2.format(),
+        "fmt must be idempotent once the round-trip is lossless"
+    );
+}
+
+#[test]
+fn parser_strips_leading_bom() {
+    // Regression: Windows editors/PowerShell routinely write .ast files with a
+    // UTF-8 BOM; it used to lex as Sym("\u{feff}") -> PARSE005 at 1:1.
+    let src = std::fs::read_to_string(format!(
+        "{}/examples/ticket.ast",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let with_bom = format!("\u{feff}{}", src);
+    let p = audit_parse(&with_bom).expect("BOM-prefixed source must parse");
+    assert_eq!(p.workflows.len(), 1);
+    let p2 = audit_parse(&src).unwrap();
+    assert_eq!(p.format(), p2.format(), "BOM must not affect the parsed program");
+}
+
+#[test]
+fn daemon_stats_endpoint_reports_counters() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let bin = env!("CARGO_BIN_EXE_aster");
+    let mut child = Command::new(bin)
+        .args(["serve", "--port", &port.to_string(), "--mock"])
+        .env_remove("ASTER_DAEMON_TOKEN")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    fn request(port: u16, raw: &str) -> Option<String> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .ok()?;
+        stream.write_all(raw.as_bytes()).ok()?;
+        stream.flush().ok()?;
+        let mut resp = String::new();
+        let _ = stream.read_to_string(&mut resp);
+        Some(resp)
+    }
+    let head = |s: String, n: usize| -> String { s.chars().take(n).collect() };
+    let mut up = false;
+    for _ in 0..100 {
+        if request(port, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+            .is_some_and(|h| h.contains("200"))
+        {
+            up = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert!(up, "daemon did not become healthy");
+
+    let source = r#"provider p = openai_compatible { endpoint: env("ASTER_BASE_URL") model: env("ASTER_MODEL") }
+schema T { a: Text }
+workflow w(x: Text) -> T {
+    let r = infer p { input: x instruction: "x" output: T temperature: 0.0 }
+    return r
+}
+"#;
+    let body = serde_json::json!({"source": source, "input": {"x": "hi"}, "mock": true}).to_string();
+    let post = format!(
+        "POST /run HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let r1 = request(port, &post).expect("run 1 response");
+    assert!(r1.contains("200"), "run 1: {}", head(r1, 200));
+    let r2 = request(port, &post).expect("run 2 response");
+    assert!(r2.contains("200"), "run 2: {}", head(r2, 200));
+    let stats = request(port, "GET /stats HTTP/1.1\r\nHost: x\r\n\r\n").expect("stats response");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(stats.contains("200"), "stats must be 200: {}", head(stats, 200));
+    assert!(
+        stats.contains("\"requests\":2"),
+        "both /run requests must be counted: {}",
+        head(stats, 300)
+    );
+    assert!(
+        stats.contains("\"compiled_cache_hits\":1"),
+        "the identical second run must hit the compiled-program cache: {}",
+        head(stats, 300)
+    );
+    assert!(stats.contains("\"uptime_secs\""), "uptime must be present");
+    assert!(
+        stats.contains("\"coalesced_requests\":0"),
+        "sequential requests are not coalesced: {}",
+        head(stats, 300)
+    );
+    assert!(stats.contains("\"errors\":0"), "no errors in this run");
 }

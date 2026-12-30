@@ -78,7 +78,7 @@ impl Expr {
     }
     pub fn render(&self) -> String {
         match self {
-            Expr::Text(s) => format!("\"{}\"", s.replace('"', "\\\"")),
+            Expr::Text(s) => format!("\"{}\"", escape_str(s)),
             Expr::Int(i) => i.to_string(),
             Expr::Float(f) => {
                 if f.fract() == 0.0 {
@@ -328,7 +328,7 @@ fn fmt_stmts(stmts: &[Stmt], d: usize) -> String {
                 s.push_str(&format!(
                     "{}    instruction: \"{}\"\n",
                     ind,
-                    instruction.replace('"', "\\\"")
+                    escape_str(instruction)
                 ));
                 s.push_str(&format!("{}    output: {}\n", ind, output));
                 s.push_str(&format!(
@@ -364,7 +364,7 @@ fn fmt_stmts(stmts: &[Stmt], d: usize) -> String {
                     ind,
                     choices
                         .iter()
-                        .map(|c| format!("\"{}\"", c))
+                        .map(|c| format!("\"{}\"", escape_str(c)))
                         .collect::<Vec<_>>()
                         .join(", ")
                 ));
@@ -403,6 +403,14 @@ fn fmt_stmts(stmts: &[Stmt], d: usize) -> String {
     s
 }
 pub type SchemaMap = BTreeMap<String, SchemaDecl>;
+
+/// Escape a string for emission inside a double-quoted ASTER string literal.
+/// Backslashes MUST be escaped first: the lexer treats `\x` as escape-x, so an
+/// unescaped backslash silently changes the value on `aster fmt` round-trip
+/// (e.g. `"a\b"` would re-parse as `"ab"`).
+fn escape_str(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
 
 pub fn fmt_num(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e15 {

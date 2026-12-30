@@ -1680,6 +1680,42 @@ struct Flight {
 }
 /// Maximum cached semantic entries per (source, workflow) key (FIFO eviction).
 const MAX_SEMANTIC_ENTRIES_PER_KEY: usize = 64;
+/// Counters for GET /stats (the endpoint the CLI help has always documented).
+/// Atomics: connection handler threads increment concurrently.
+struct DaemonStats {
+    requests: std::sync::atomic::AtomicU64,
+    cache_hits: std::sync::atomic::AtomicU64,
+    semantic_hits: std::sync::atomic::AtomicU64,
+    coalesced: std::sync::atomic::AtomicU64,
+    errors: std::sync::atomic::AtomicU64,
+    started: Instant,
+}
+impl DaemonStats {
+    fn new() -> Self {
+        Self {
+            requests: std::sync::atomic::AtomicU64::new(0),
+            cache_hits: std::sync::atomic::AtomicU64::new(0),
+            semantic_hits: std::sync::atomic::AtomicU64::new(0),
+            coalesced: std::sync::atomic::AtomicU64::new(0),
+            errors: std::sync::atomic::AtomicU64::new(0),
+            started: Instant::now(),
+        }
+    }
+    fn snapshot(&self) -> serde_json::Value {
+        use std::sync::atomic::Ordering::Relaxed;
+        serde_json::json!({
+            "ok": true,
+            "version": aster_lib::VERSION,
+            "uptime_secs": self.started.elapsed().as_secs_f64(),
+            "requests": self.requests.load(Relaxed),
+            "compiled_cache_hits": self.cache_hits.load(Relaxed),
+            "semantic_cache_hits": self.semantic_hits.load(Relaxed),
+            "coalesced_requests": self.coalesced.load(Relaxed),
+            "errors": self.errors.load(Relaxed),
+        })
+    }
+}
+
 struct DaemonState {
     cache: ProgramCache,
     store: Arc<TraceStore>,
@@ -1687,6 +1723,7 @@ struct DaemonState {
     semantic: Arc<Mutex<HashMap<String, Vec<SemanticEntry>>>>,
     /// Bearer token required for POST /run when ASTER_DAEMON_TOKEN is set.
     auth_token: Option<String>,
+    stats: Arc<DaemonStats>,
 }
 
 struct ConnGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -1728,6 +1765,7 @@ fn serve(port: u16, mock_default: bool) -> Result<u8> {
         flights: Arc::new(Mutex::new(HashMap::new())),
         semantic: Arc::new(Mutex::new(HashMap::new())),
         auth_token,
+        stats: Arc::new(DaemonStats::new()),
     });
     println!(
         "aster daemon listening on http://127.0.0.1:{} (mock_default={}, auth={}, max_connections={})",
@@ -1852,6 +1890,10 @@ fn process_run(
             cached = hit.clone();
             cache_hit = true;
             compile_ms = 0.0;
+            state
+                .stats
+                .cache_hits
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         } else {
             drop(guard);
             let t_c = Instant::now();
@@ -1963,6 +2005,10 @@ fn process_run(
                     // Sampled verification: execute normally, compare after (below).
                     pending_verify = Some((idx, result));
                 } else {
+                    state
+                        .stats
+                        .semantic_hits
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return (
                         200,
                         serde_json::json!({"ok": true, "result": result, "cache_hit_kind": "semantic", "similarity": sim, "entry_threshold": entry_thr, "cache_hit": true}),
@@ -2069,10 +2115,16 @@ fn process_run(
                 }),
             )
         }
-        Err(e) => (
-            400,
-            serde_json::json!({"ok": false, "stage": "execute", "error": e, "cache_hit": cache_hit}),
-        ),
+        Err(e) => {
+            state
+                .stats
+                .errors
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (
+                400,
+                serde_json::json!({"ok": false, "stage": "execute", "error": e, "cache_hit": cache_hit}),
+            )
+        }
     }
 }
 
@@ -2198,11 +2250,14 @@ fn handle_conn(
             &serde_json::json!({"ok": true, "version": aster_lib::VERSION, "service": "aster-daemon"}),
         );
     }
+    if method == "GET" && path == "/stats" {
+        return respond(&mut stream, 200, &state.stats.snapshot());
+    }
     if method != "POST" || path != "/run" {
         return respond(
             &mut stream,
             400,
-            &serde_json::json!({"ok": false, "error": "use POST /run or GET /health"}),
+            &serde_json::json!({"ok": false, "error": "use POST /run, GET /health, or GET /stats"}),
         );
     }
     let req: serde_json::Value = match serde_json::from_slice(body_bytes) {
@@ -2215,6 +2270,11 @@ fn handle_conn(
             )
         }
     };
+    // Count every well-formed /run request (leaders AND coalesced followers).
+    state
+        .stats
+        .requests
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // Single-flight coalescing: identical concurrent requests share one execution.
     // Followers wait on the gate and return the leader's exact response, whether or
     // not ASTER_INFERENCE_CACHE is enabled.
@@ -2228,7 +2288,13 @@ fn handle_conn(
     let gate = flight.gate.lock().unwrap();
     let cached = flight.result.lock().unwrap().clone();
     let (status, body) = match cached {
-        Some(done) => done,
+        Some(done) => {
+            state
+                .stats
+                .coalesced
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            done
+        }
         None => {
             let outcome = process_run(&req, &state, mock_default);
             *flight.result.lock().unwrap() = Some(outcome.clone());

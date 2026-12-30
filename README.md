@@ -70,7 +70,7 @@ for a real model when real mode is requested.
 | `aster eval <file> --dataset d.jsonl [--mock] [--out r.json]` | accuracy/validity/latency/token/call report on a JSONL dataset; flags deterministic coverage and false-deterministic answers |
 | `aster lsp` | language server over stdio: diagnostics, hover, completion, formatting, symbols |
 | `aster doctor` | environment diagnostics (credentials redacted) |
-| `aster serve [--port 8787] [--mock]` | persistent daemon: compiled-program cache, no per-run spawn, HTTP `/run` + `/health`; set `ASTER_DAEMON_TOKEN` to require `Authorization: Bearer <token>` on `/run` |
+| `aster serve [--port 8787] [--mock]` | persistent daemon: compiled-program cache, no per-run spawn, HTTP `/run` + `/health` + `/stats`; set `ASTER_DAEMON_TOKEN` to require `Authorization: Bearer <token>` on `/run` |
 
 ## v0.6 scope (honest)
 

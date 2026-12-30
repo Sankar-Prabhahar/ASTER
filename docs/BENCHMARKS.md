@@ -479,6 +479,63 @@ Post-fix matrix result (2026-12-30, v2 binary, Qwen2.5-0.5B via Ollama):
 (mock 6/6 valid+correct; real 5/6 valid, 5/6 correct, matching the 2026-12-13
 baseline for this model).
 
+## Fresh-eyes audit pass (2026-12-30, session 3)
+
+Re-reviewed every hot path and the under-scrutinized corners (render/fmt,
+lexer entry, daemon routing). Findings and dispositions:
+
+- **fmt round-trip corrupted backslashes** (correctness): string-literal
+  rendering escaped `"` but not `\`; the lexer treats `\x` as escape-x, so
+  `aster fmt` on a literal containing a backslash silently changed its value
+  (`"a\b"` -> `"ab"` on re-parse). Fixed via a shared `escape_str` at all
+  three emit sites (Text, instruction, decide choices) + round-trip/idempotence
+  test.
+- **BOM broke parsing on Windows** (usability): editors/PowerShell write .ast
+  files with a UTF-8 BOM; it lexed as `Sym("\u{feff}")` -> PARSE005 at 1:1.
+  Stripped once at the lexer entry point (covers CLI, daemon, LSP, library) +
+  test.
+- **Per-heavy-node deep clones eliminated** (performance): `execute()` cloned
+  the ENTIRE Program (including the full verify-assert expression trees), the
+  Node, and the env BTreeMap for every heavy node, every run — all three are
+  borrowable through `std::thread::scope` (no `'static` requirement). Shared
+  immutable borrows now; `env` is not mutated while a chunk is in flight.
+  Scales with program size (larger programs benefit more than this ticket
+  workflow).
+- **`AirGraph::levels()` retain used `Vec::contains`** — O(n^3)-ish on large
+  graphs; HashSet membership, identical output order.
+- **`GET /stats` implemented** (doc-code drift): the CLI help documented it but
+  `handle_conn` returned 400. Now reports requests, compiled-cache hits,
+  semantic-cache hits, coalesced (single-flight) requests, execute errors,
+  uptime — counters are atomic (handler threads increment concurrently);
+  integration-tested.
+- **Deliberately NOT done** (documented deferrals, with reasons): parallel
+  output-reservation wait-for-release (would break the fail-fast semantics
+  pinned by `audit_parallel_output_reservation_blocks_sibling_before_dispatch`);
+  daemon HTTP keep-alive (medium risk to hand-rolled HTTP for ~0.2-0.5ms on
+  localhost); verify-assert subexpression CSE (invasive `eval_expr` change for
+  ~3-7% of a mock run).
+- Research grounding note: web literature search was unavailable in this
+  environment; the directions above are grounded in established systems
+  practice (allocation avoidance, WAL durability/latency, paired-interleaved
+  measurement). No paper citations are claimed.
+
+**Session-3 measurements (2026-12-30):**
+- Clone elimination (F23), mock bench A/B, 4 interleaved process pairs x 300
+  runs: v3 faster in 4/4 pairs on both avg and p50 — mean 2.775 -> 2.58ms
+  (-7.0%), p50 2.715 -> 2.51ms (-7.6%). The machine was heavily loaded during
+  this measurement (~2.5ms floor vs ~0.9ms on a quiet machine), so absolute
+  numbers are not comparable across sessions; the interleaved relative
+  comparison is. The win scales with program size: the eliminated clones
+  copied the full Program (verify-assert expression trees dominate) per heavy
+  node per run.
+- Test-suite hardening (test-only, security assertions unchanged in strength):
+  the connection-limit test polls for the 503 instead of a fixed 300ms window;
+  the oversized-body daemon test retries with a fresh port (the race documented
+  in the bearer-token test); the counting HTTP stub counts only connections
+  that completed an HTTP request (stray bare-TCP connects from port races
+  under load no longer inflate zero-request proofs). After hardening: three
+  consecutive full-suite runs, 15 unit + 50 integration, all green.
+
 ## Engine-overhead measurements and fairness protocol (2026-12-30)
 
 These are ASTER-overhead numbers, NOT inference speedups (the rule below still

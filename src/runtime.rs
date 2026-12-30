@@ -553,23 +553,31 @@ pub fn execute(
                 }
                 let chunk_deadline = deadline;
                 let budget_ref = &call_budget;
+                // Scoped threads may borrow parent-scope data (no 'static
+                // requirement), so heavy nodes share `graph`, `env`, and `prog`
+                // immutably instead of deep-cloning them per node. The clones
+                // were pure per-run waste: a full Program copy (including the
+                // entire verify-assert expression trees), a Node copy, and an
+                // env BTreeMap copy — per heavy node, per run. `env` is not
+                // mutated while the chunk is in flight (results are folded in
+                // after join), so the shared immutable borrow is sound. The
+                // reference is hoisted so the `move` closures copy it instead
+                // of each trying to own the map.
+                let env_ref = &env;
                 let results: Vec<(
                     usize,
                     Result<(Value, Option<i64>, Option<i64>, NodeProfile, f64), String>,
                 )> = std::thread::scope(|scope| {
                     let mut handles = Vec::new();
                     for &nid in chunk {
-                        let node = graph.nodes[nid].clone();
-                        let env_snapshot: BTreeMap<String, Value> = env.clone();
-                        let prog_clone = prog.clone();
                         handles.push((
                             nid,
                             scope.spawn(move || {
                                 let t0 = Instant::now();
                                 let r = execute_heavy(
-                                    &node,
-                                    &env_snapshot,
-                                    &prog_clone,
+                                    &graph.nodes[nid],
+                                    env_ref,
+                                    prog,
                                     cfg.force_mock,
                                     graph.budget.max_output_tokens,
                                     chunk_deadline,
